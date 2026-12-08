@@ -5,6 +5,12 @@
  * `cactus.js`, `cactus.wasm` and `mirage.cact` into `public/mirage/` and appends
  * an ESM default export to the engine, so a module worker can import it.
  *
+ * The engine is handed the compiled `wasmBinary` directly. Engine 4.2.2 ignores
+ * `Module.locateFile` and resolves `cactus.wasm` against the worker's own module
+ * URL; under Vite's dev server that path falls through to `index.html`, which is
+ * not a WebAssembly module. Fetching the bytes here also means the dev server and
+ * the production build behave identically.
+ *
  * Every failure path posts `unavailable` (load) or `error` (detect). The main
  * thread treats both as a reason to stay in simulated mode; the game never
  * blocks on vision.
@@ -22,7 +28,9 @@ interface CactusModule {
   HEAPU8: Uint8Array;
   _malloc(bytes: number): number;
   _free(pointer: number): void;
-  _cactus_load(bytes: number, size: number): number;
+  /** `n` is `unsigned long long`, so the JS caller must pass a BigInt. */
+  _cactus_load(bytes: number, size: bigint): number;
+  _cactus_models(): number;
   _cactus_describe(
     rgb: number,
     width: number,
@@ -38,8 +46,12 @@ interface CactusModule {
   UTF8ToString(pointer: number): string;
 }
 
+interface CactusOptions {
+  wasmBinary: ArrayBuffer;
+}
+
 interface CactusFactory {
-  (moduleArg?: Record<string, unknown>): Promise<CactusModule>;
+  (moduleArg?: CactusOptions): Promise<CactusModule>;
 }
 
 const scope = self as unknown as {
@@ -58,7 +70,10 @@ const OPTIONS = JSON.stringify({
   max_tokens: 192,
 });
 
-const OUTPUT_CAPACITY = 64 * 1024;
+const OUTPUT_CAPACITY = 1 << 20;
+
+/** Bit set in `cactus_models()` when a vision archive (Mirage) is loaded. */
+const CACTUS_VISION = 4;
 
 let engine: CactusModule | undefined;
 let loadStartedAt = 0;
@@ -122,7 +137,18 @@ const load = async (request: LoadRequest): Promise<void> => {
     type: "progress",
     phase: "Loading Cactus engine",
     loaded: 0,
-    total: 2,
+    total: 1,
+  });
+
+  const wasmBinary = await fetchWithProgress(
+    request.wasmUrl,
+    "Loading Cactus engine",
+  );
+  post({
+    type: "progress",
+    phase: "Loading Cactus engine",
+    loaded: 1,
+    total: 1,
   });
 
   const imported = (await import(/* @vite-ignore */ request.moduleUrl)) as {
@@ -137,18 +163,19 @@ const load = async (request: LoadRequest): Promise<void> => {
     throw new Error("cactus.js did not export createCactus");
   }
 
-  const module = await createCactus({
-    locateFile: (path: string) =>
-      path.endsWith(".wasm") ? request.wasmUrl : path,
-  });
+  const module = await createCactus({ wasmBinary });
 
   const model = await fetchWithProgress(request.modelUrl, "Loading Mirage");
   const pointer = module._malloc(model.byteLength);
   module.HEAPU8.set(new Uint8Array(model), pointer);
-  const status = module._cactus_load(pointer, model.byteLength);
+  const status = module._cactus_load(pointer, BigInt(model.byteLength));
   module._free(pointer);
-  if (status < 0) {
+  if (status !== 0) {
     throw new Error(lastError(module, "cactus_load failed"));
+  }
+
+  if ((module._cactus_models() & CACTUS_VISION) === 0) {
+    throw new Error("The archive does not contain a Mirage vision model");
   }
 
   const threads = Math.max(
