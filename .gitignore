@@ -1,0 +1,9 @@
+node_modules
+dist
+dist-*
+*.tsbuildinfo
+.DS_Store
+.vscode
+.idea
+apps/golf/public/mirage/*
+!apps/golf/public/mirage/.gitkeep

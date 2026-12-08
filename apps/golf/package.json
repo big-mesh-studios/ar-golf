@@ -1,0 +1,29 @@
+{
+  "name": "@ar-golf/game",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "check-types": "tsc --noEmit",
+    "test": "vitest run --passWithNoTests",
+    "mirage:assets": "node scripts/fetch-mirage-assets.mjs"
+  },
+  "dependencies": {
+    "@ar-golf/course": "workspace:*",
+    "@ar-golf/engine": "workspace:*",
+    "@ar-golf/mirage": "workspace:*",
+    "@random-mesh/rmsl": "catalog:",
+    "@solidjs/web": "catalog:",
+    "solid-js": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vite": "catalog:",
+    "vite-plugin-solid": "catalog:",
+    "vitest": "catalog:"
+  }
+}
