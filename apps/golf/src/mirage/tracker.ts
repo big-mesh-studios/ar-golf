@@ -1,30 +1,34 @@
 /**
  * The main-thread Mirage tracker.
  *
- * Responsibilities are deliberately narrow: own the camera, ask the WASM
- * worker for detections about ten times a second, turn the object list into
- * one hand sample, and publish frames and stats. It does not know what a golf
- * swing is — `SwingInput` does — and it never throws into the game loop. Any
- * missing asset, denied camera or worker crash leaves the app in simulated
- * mode.
+ * Mirage is accurate but slow: one 256×192 frame takes roughly two seconds on
+ * a phone. The tracker therefore splits the job in two. A 10 Hz skin blob is
+ * cheap enough to run every frame and notices the downswing; when it crosses
+ * the impact gate, the last eight captured frames are frozen and decoded on a
+ * four-worker pool. Results are fed back in capture order, so the swing
+ * recorder sees a delayed but complete 0.8 s window instead of a live trickle.
+ *
+ * Nothing here blocks the game. Any missing asset, denied camera or worker
+ * crash leaves the app in simulated mode with the manual Swing button intact.
  */
 
+import { BACKSWING_X, GATE_X, type RecordedSwing } from "@ar-golf/engine";
 import {
+  blobSample,
+  detectSkinBlob,
   extractHand,
   readObjects,
   simulatedIdleSample,
+  SwingTrigger,
   type HandSample,
   type MirageDetection,
   type MirageObject,
   type MirageStatus,
+  type SkinBlob,
   type TrackerStats,
 } from "@ar-golf/mirage";
-import type { RecordedSwing } from "@ar-golf/engine";
 import { SwingInput } from "./swing-input";
-import type {
-  MirageWorkerRequest,
-  MirageWorkerResponse,
-} from "./worker-protocol";
+import { MiragePool, type PoolFrame, type PoolResult } from "./worker-pool";
 
 export interface TrackerFrame {
   readonly detection: MirageDetection;
@@ -39,18 +43,44 @@ export interface MirageTrackerHandlers {
   onSwing?(recorded: RecordedSwing): void;
 }
 
+export type TriggerOutcome = "queued" | "busy" | "simulated";
+
 const CAPTURE_WIDTH = 256;
 const CAPTURE_HEIGHT = 192;
-const DETECT_INTERVAL_MS = 100;
+const SAMPLE_INTERVAL_MS = 100;
+const BATCH_FRAMES = 8;
+const MIN_BATCH_FRAMES = 3;
 const MAX_TRAIL = 24;
-const MAX_FAILURES = 3;
+const MAX_FAILURES = 2;
+const ANCHOR_TTL_MS = 12_000;
+
+/**
+ * Four workers chew through an eight-frame batch in about 4.3 s on an 8-core
+ * phone; more workers only add model copies and thermal load. Weak devices get
+ * fewer so rendering still has a core.
+ */
+const POOL_SIZE =
+  typeof navigator === "undefined"
+    ? 2
+    : Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 4) - 2));
+
+/** One captured frame, kept with its blob until the batch is dispatched. */
+interface CapturedFrame {
+  /** Capture time in milliseconds since the tracker started. */
+  readonly t: number;
+  /** Wall-clock capture time, used only to expire the backswing anchor. */
+  readonly at: number;
+  readonly image: ImageData;
+  readonly blob: SkinBlob | undefined;
+  readonly fallback: HandSample | undefined;
+}
 
 const messageFor = (status: MirageStatus): string => {
   switch (status) {
     case "loading":
       return "Loading the Cactus Mirage engine…";
     case "ready":
-      return "Mirage is watching your hand.";
+      return "Mirage is watching. Swing analysis lags a few seconds.";
     case "simulated":
       return "Simulated tracker — Auto-demo still works.";
     case "error":
@@ -63,29 +93,39 @@ const messageFor = (status: MirageStatus): string => {
 export class MirageTracker {
   readonly input: SwingInput;
 
-  private status: MirageStatus = "off";
+  private mode: MirageStatus = "off";
   private rate = 0;
   private latency = 0;
   private message = messageFor("off");
 
-  private worker: Worker | undefined;
+  private pool: MiragePool | undefined;
   private video: HTMLVideoElement | undefined;
   private stream: MediaStream | undefined;
   private capture: HTMLCanvasElement | undefined;
   private context: CanvasRenderingContext2D | null = null;
 
-  private detectTimer = 0;
+  private sampleTimer = 0;
   private simulateTimer = 0;
   private busy = false;
   private synthetic = false;
-  private requestId = 0;
   private failures = 0;
+  private batchId = 0;
+  private swingRecorded = false;
   private startedAt = 0;
   private previous: HandSample | undefined;
   private readonly resultTimes: number[] = [];
   private readonly latencies: number[] = [];
 
+  private readonly frames: CapturedFrame[] = [];
+  private readonly trigger = new SwingTrigger({
+    armX: BACKSWING_X,
+    gateX: GATE_X,
+  });
+  /** The lowest-x frame since the last dispatch, kept even after it scrolls out. */
+  private anchor: CapturedFrame | undefined;
+
   latest: TrackerFrame | undefined;
+  latestBlob: SkinBlob | undefined;
   readonly trail: HandSample[] = [];
 
   constructor(private readonly handlers: MirageTrackerHandlers = {}) {
@@ -95,13 +135,20 @@ export class MirageTracker {
         this.trail.push(sample);
         if (this.trail.length > MAX_TRAIL) this.trail.shift();
       },
-      onSwing: (recorded) => this.handlers.onSwing?.(recorded),
+      onSwing: (recorded) => {
+        this.swingRecorded = true;
+        this.handlers.onSwing?.(recorded);
+      },
     });
+  }
+
+  get status(): MirageStatus {
+    return this.mode;
   }
 
   get stats(): TrackerStats {
     return {
-      status: this.status,
+      status: this.mode,
       rate: Math.round(this.rate * 10) / 10,
       latencyMs: Math.round(this.latency),
       message: this.message,
@@ -112,13 +159,15 @@ export class MirageTracker {
     return this.video;
   }
 
-  /** Enables the camera and starts the worker. Resolves to the final status. */
+  /** Enables the camera and starts the worker pool. */
   async enable(): Promise<MirageStatus> {
-    if (this.status === "ready" || this.status === "loading") {
-      return this.status;
+    if (this.mode === "ready" || this.mode === "loading") {
+      return this.mode;
     }
 
     this.stopSimulatedIdle();
+    this.stopCamera();
+    this.startedAt = performance.now();
     this.setStatus("loading", messageFor("loading"));
 
     if (
@@ -127,7 +176,7 @@ export class MirageTracker {
     ) {
       this.setStatus("simulated", "No camera available — simulated tracker.");
       this.startSimulatedIdle();
-      return this.status;
+      return this.mode;
     }
 
     try {
@@ -150,40 +199,55 @@ export class MirageTracker {
         }`,
       );
       this.startSimulatedIdle();
-      return this.status;
+      return this.mode;
     }
 
-    this.startWorker();
-    return this.status;
+    this.startPool();
+    return this.mode;
   }
 
-  /** Releases the camera and worker and shows a synthetic hand. */
+  /** Releases the camera and pool and shows a synthetic hand. */
   useSimulated(): void {
-    this.stopWorker();
+    this.stopPool();
     this.stopCamera();
     this.setStatus("simulated", messageFor("simulated"));
     this.startSimulatedIdle();
+  }
+
+  /**
+   * Queues the buffered frames for analysis. Returns `simulated` when there is
+   * nothing to analyse, so the caller can run the demo swing instead.
+   */
+  triggerSwing(): TriggerOutcome {
+    if (this.mode !== "ready") return "simulated";
+    if (this.busy) return "busy";
+    if (this.frames.length < MIN_BATCH_FRAMES) return "simulated";
+    return this.dispatch("manual") ? "queued" : "simulated";
   }
 
   /** Runs one synthetic swing through the same recorder as a real one. */
   simulateSwing(power = 0.82, curve = 0.05): void {
     this.stopSimulatedIdle();
     this.synthetic = true;
+    this.frames.length = 0;
+    this.anchor = undefined;
+    this.trigger.reset();
+    this.input.reset();
     this.input.simulate(power, curve, performance.now());
     window.setTimeout(() => {
       this.synthetic = false;
-      if (this.status === "simulated") this.startSimulatedIdle();
+      if (this.mode === "simulated") this.startSimulatedIdle();
     }, 1500);
   }
 
   dispose(): void {
-    this.stopWorker();
+    this.stopPool();
     this.stopCamera();
     this.stopSimulatedIdle();
   }
 
   private setStatus(status: MirageStatus, message: string): void {
-    this.status = status;
+    this.mode = status;
     this.message = message;
     if (status !== "ready" && status !== "loading") {
       this.rate = 0;
@@ -208,141 +272,73 @@ export class MirageTracker {
     return video;
   }
 
-  private startWorker(): void {
-    this.stopWorker();
-    this.startedAt = performance.now();
-    this.failures = 0;
-
-    try {
-      this.worker = new Worker(new URL("./mirage-worker.ts", import.meta.url), {
-        type: "module",
-      });
-    } catch (error) {
-      this.failToSimulated(
-        `Worker unavailable: ${
-          error instanceof Error ? error.message : String(error)
-        }`,
-      );
-      return;
-    }
-
-    this.worker.onmessage = (event: MessageEvent<MirageWorkerResponse>) => {
-      this.handleWorkerMessage(event.data);
-    };
-    this.worker.onerror = (event) => {
-      this.failToSimulated(event.message || "Worker crashed.");
-    };
-
+  private startPool(): void {
+    this.stopPool();
+    const size = POOL_SIZE;
     const base = document.baseURI;
-    this.worker.postMessage({
-      type: "load",
-      moduleUrl: new URL("mirage/cactus.js", base).href,
-      wasmUrl: new URL("mirage/cactus.wasm", base).href,
-      modelUrl: new URL("mirage/mirage.cact", base).href,
-    } satisfies MirageWorkerRequest);
 
     this.capture = document.createElement("canvas");
     this.capture.width = CAPTURE_WIDTH;
     this.capture.height = CAPTURE_HEIGHT;
-    this.context = this.capture.getContext("2d", { willReadFrequently: true });
-  }
+    this.context = this.capture.getContext("2d", {
+      willReadFrequently: true,
+    });
 
-  private handleWorkerMessage(response: MirageWorkerResponse): void {
-    switch (response.type) {
-      case "progress":
-        this.setStatus("loading", `${response.phase}…`);
-        break;
-      case "ready":
-        this.failures = 0;
-        this.setStatus("ready", messageFor("ready"));
-        this.startDetectionLoop();
-        break;
-      case "unavailable":
-        this.failToSimulated(`Mirage unavailable: ${response.reason}`);
-        break;
-      case "result":
-        this.busy = false;
-        this.acceptResult(response);
-        break;
-      case "error":
-        this.busy = false;
-        this.failures += 1;
-        if (this.failures >= MAX_FAILURES) {
-          this.failToSimulated(`Mirage inference failed: ${response.message}`);
-        }
-        break;
-    }
-  }
-
-  private acceptResult(
-    response: Extract<MirageWorkerResponse, { type: "result" }>,
-  ): void {
-    const now = performance.now();
-    this.resultTimes.push(now);
-    while (this.resultTimes.length > 0 && now - this.resultTimes[0]! > 2000) {
-      this.resultTimes.shift();
-    }
-    this.rate =
-      this.resultTimes.length <= 1
-        ? 0
-        : (this.resultTimes.length - 1) / ((now - this.resultTimes[0]!) / 1000);
-
-    this.latencies.push(response.ms);
-    if (this.latencies.length > 8) this.latencies.shift();
-    this.latency =
-      this.latencies.reduce((sum, value) => sum + value, 0) /
-      this.latencies.length;
-
-    const detection: MirageDetection = {
-      t: now - this.startedAt,
-      objects: readObjects(response.objects),
-      raw: response.raw,
-      inferenceMs: response.ms,
-    };
-    const hand = extractHand(detection, this.previous);
-    if (hand !== undefined) {
-      this.previous = hand;
-      this.input.feed(hand);
-    }
-
-    const frame: TrackerFrame = {
-      detection,
-      hand,
-      videoReady: this.videoReady(),
-    };
-    this.latest = frame;
-    this.handlers.onFrame?.(frame);
-    this.emitStats();
-  }
-
-  private videoReady(): boolean {
-    return (
-      this.video !== undefined &&
-      this.video.readyState >= 2 &&
-      this.video.videoWidth > 0
+    const pool = new MiragePool(
+      size,
+      {
+        moduleUrl: new URL("mirage/cactus.js", base).href,
+        wasmUrl: new URL("mirage/cactus.wasm", base).href,
+        modelUrl: new URL("mirage/mirage.cact", base).href,
+      },
+      {
+        onProgress: (phase, ready) => {
+          if (this.pool !== pool) return;
+          this.setStatus("loading", `${phase} · ${ready}/${size} workers`);
+        },
+      },
     );
+    this.pool = pool;
+
+    void pool
+      .start()
+      .then(() => {
+        if (this.pool !== pool) return;
+        this.failures = 0;
+        this.startedAt = performance.now();
+        this.setStatus("ready", messageFor("ready"));
+        this.startSamplingLoop();
+      })
+      .catch((error: unknown) => {
+        if (this.pool !== pool) return;
+        this.failToSimulated(
+          `Mirage unavailable: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+      });
   }
 
-  private startDetectionLoop(): void {
-    this.stopDetectionLoop();
-    this.detectTimer = window.setInterval(() => {
-      this.detectOnce();
-    }, DETECT_INTERVAL_MS);
+  private startSamplingLoop(): void {
+    this.stopSamplingLoop();
+    this.sampleTimer = window.setInterval(
+      () => this.sampleOnce(),
+      SAMPLE_INTERVAL_MS,
+    );
+    this.sampleOnce();
   }
 
-  private stopDetectionLoop(): void {
-    if (this.detectTimer !== 0) {
-      window.clearInterval(this.detectTimer);
-      this.detectTimer = 0;
+  private stopSamplingLoop(): void {
+    if (this.sampleTimer !== 0) {
+      window.clearInterval(this.sampleTimer);
+      this.sampleTimer = 0;
     }
   }
 
-  private detectOnce(): void {
+  private sampleOnce(): void {
     if (
-      this.worker === undefined ||
-      this.busy ||
+      this.mode !== "ready" ||
       this.synthetic ||
-      this.status !== "ready" ||
       !this.videoReady() ||
       this.capture === undefined ||
       this.context === null ||
@@ -354,21 +350,242 @@ export class MirageTracker {
     const context = this.context;
     context.drawImage(this.video, 0, 0, CAPTURE_WIDTH, CAPTURE_HEIGHT);
     const image = context.getImageData(0, 0, CAPTURE_WIDTH, CAPTURE_HEIGHT);
-    this.busy = true;
-    this.requestId += 1;
-    const request: MirageWorkerRequest = {
-      type: "detect",
-      id: this.requestId,
-      width: CAPTURE_WIDTH,
-      height: CAPTURE_HEIGHT,
-      rgb: image.data.buffer,
+    const at = performance.now();
+    const t = at - this.startedAt;
+
+    // Let a quiet tracker fall back to 0/s instead of showing the rate of the
+    // batch that just finished.
+    const lastResult = this.resultTimes[this.resultTimes.length - 1];
+    if (lastResult !== undefined && at - lastResult > 2000) {
+      this.resultTimes.length = 0;
+      this.rate = 0;
+      this.emitStats();
+    }
+
+    const blob = detectSkinBlob(image.data, CAPTURE_WIDTH, CAPTURE_HEIGHT);
+    const frame: CapturedFrame = {
+      t,
+      at,
+      image,
+      blob,
+      fallback: blob === undefined ? undefined : blobSample(blob, t),
     };
-    this.worker.postMessage(request, [image.data.buffer]);
+
+    this.latestBlob = blob;
+    this.frames.push(frame);
+    if (this.frames.length > BATCH_FRAMES) this.frames.shift();
+
+    // Remember the deepest point of the backswing even if the player pauses at
+    // the top long enough for that frame to scroll out of the ring.
+    if (blob !== undefined && blob.x < BACKSWING_X) {
+      if (
+        this.anchor === undefined ||
+        (this.anchor.blob?.x ?? Number.POSITIVE_INFINITY) > blob.x
+      ) {
+        this.anchor = frame;
+      }
+    }
+
+    const fired = this.trigger.push(
+      blob === undefined ? undefined : { x: blob.x, y: blob.y },
+      at,
+    );
+    if (!fired) return;
+
+    if (this.busy) {
+      // The previous batch is still decoding; re-arm for the next swing.
+      this.trigger.reset();
+      return;
+    }
+    this.dispatch("trigger");
+  }
+
+  /**
+   * Freezes the last eight frames and decodes them across the pool. The
+   * backswing anchor is prepended when the ring no longer includes it, so a
+   * pause at the top of the swing still produces a complete recording.
+   */
+  private dispatch(reason: "trigger" | "manual"): boolean {
+    if (
+      this.pool === undefined ||
+      this.mode !== "ready" ||
+      this.busy ||
+      this.frames.length === 0
+    ) {
+      return false;
+    }
+
+    const frames = this.selectBatch();
+    if (frames.length === 0) return false;
+
+    const batchId = ++this.batchId;
+    this.busy = true;
+    this.swingRecorded = false;
+    this.trigger.reset();
+    this.anchor = undefined;
+    this.frames.length = 0;
+
+    const poolFrames: PoolFrame[] = frames.map((frame) => ({
+      width: frame.image.width,
+      height: frame.image.height,
+      rgb: frame.image.data.buffer as ArrayBuffer,
+    }));
+
+    let delivered = 0;
+    let failed = 0;
+    this.setStatus("ready", `Analysing swing · 0/${frames.length} frames`);
+
+    void this.pool
+      .runBatch(poolFrames, (index, outcome) => {
+        if (this.batchId !== batchId) return;
+        delivered += 1;
+        const frame = frames[index]!;
+        if (outcome.ok) {
+          this.acceptResult(frame, outcome.result);
+        } else {
+          failed += 1;
+          this.acceptFallback(frame);
+        }
+        this.setStatus(
+          "ready",
+          `Analysing swing · ${delivered}/${frames.length} frames`,
+        );
+      })
+      .then(() => {
+        if (this.batchId !== batchId) return;
+        this.busy = false;
+
+        if (this.swingRecorded) {
+          this.failures = 0;
+          this.setStatus("ready", "Swing analysed. Ready for the next one.");
+          return;
+        }
+
+        if (reason === "manual") {
+          // The player asked for a swing; never leave the button doing nothing.
+          this.setStatus("ready", "Mirage saw no swing — demo swing ready.");
+          this.simulateSwing();
+          return;
+        }
+
+        if (failed === frames.length) {
+          this.failures += 1;
+          if (this.failures >= MAX_FAILURES) {
+            this.failToSimulated("Mirage analysis failed repeatedly.");
+            return;
+          }
+        }
+        this.setStatus(
+          "ready",
+          "Mirage missed that swing — try again or press Swing.",
+        );
+      })
+      .catch((error: unknown) => {
+        if (this.batchId !== batchId) return;
+        this.busy = false;
+        this.failToSimulated(
+          `Mirage analysis failed: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+      });
+
+    return true;
+  }
+
+  private selectBatch(): CapturedFrame[] {
+    const recent = this.frames.slice();
+    const anchor = this.anchor;
+    if (anchor === undefined || recent.includes(anchor)) return recent;
+    if (performance.now() - anchor.at > ANCHOR_TTL_MS) return recent;
+    return [anchor, ...recent.slice(-(BATCH_FRAMES - 1))].sort(
+      (a, b) => a.t - b.t,
+    );
+  }
+
+  private acceptResult(frame: CapturedFrame, result: PoolResult): void {
+    const detection: MirageDetection = {
+      t: frame.t,
+      objects: readObjects(result.objects),
+      raw: result.raw,
+      inferenceMs: result.ms,
+    };
+    const extracted = extractHand(detection, this.previous);
+    // A direct hand box is the best geometry Mirage can give us. When it only
+    // sees a person, the skin blob is a closer proxy for the hand than the
+    // lower corner of the person box.
+    const hand =
+      extracted?.direct === true ? extracted : (frame.fallback ?? extracted);
+
+    if (hand !== undefined) {
+      this.previous = hand;
+      this.input.feed(hand);
+    }
+
+    this.noteResult(result.ms);
+    const trackerFrame: TrackerFrame = {
+      detection,
+      hand,
+      videoReady: this.videoReady(),
+    };
+    this.latest = trackerFrame;
+    this.handlers.onFrame?.(trackerFrame);
+    this.emitStats();
+  }
+
+  /** Uses the captured blob when a worker failed to decode that frame. */
+  private acceptFallback(frame: CapturedFrame): void {
+    const hand = frame.fallback;
+    if (hand !== undefined) {
+      this.previous = hand;
+      this.input.feed(hand);
+    }
+
+    const detection: MirageDetection = {
+      t: frame.t,
+      objects: [],
+      raw: "blob-fallback",
+    };
+    const trackerFrame: TrackerFrame = {
+      detection,
+      hand,
+      videoReady: this.videoReady(),
+    };
+    this.latest = trackerFrame;
+    this.handlers.onFrame?.(trackerFrame);
+    this.emitStats();
+  }
+
+  private noteResult(ms: number): void {
+    const now = performance.now();
+    this.resultTimes.push(now);
+    while (this.resultTimes.length > 0 && now - this.resultTimes[0]! > 2000) {
+      this.resultTimes.shift();
+    }
+    this.rate =
+      this.resultTimes.length <= 1
+        ? 0
+        : (this.resultTimes.length - 1) /
+          Math.max(1, (now - this.resultTimes[0]!) / 1000);
+
+    this.latencies.push(ms);
+    if (this.latencies.length > 8) this.latencies.shift();
+    this.latency =
+      this.latencies.reduce((sum, value) => sum + value, 0) /
+      this.latencies.length;
+  }
+
+  private videoReady(): boolean {
+    return (
+      this.video !== undefined &&
+      this.video.readyState >= 2 &&
+      this.video.videoWidth > 0
+    );
   }
 
   private startSimulatedIdle(): void {
     this.stopSimulatedIdle();
-    if (this.status !== "simulated") return;
+    if (this.mode !== "simulated") return;
     this.simulateTimer = window.setInterval(() => {
       if (this.synthetic) return;
       const now = performance.now();
@@ -397,7 +614,7 @@ export class MirageTracker {
       this.rate = 10;
       this.latency = 0;
       this.emitStats();
-    }, DETECT_INTERVAL_MS);
+    }, SAMPLE_INTERVAL_MS);
   }
 
   private stopSimulatedIdle(): void {
@@ -408,7 +625,7 @@ export class MirageTracker {
   }
 
   private failToSimulated(message: string): void {
-    this.stopWorker();
+    this.stopPool();
     this.setStatus("simulated", message);
     this.startSimulatedIdle();
   }
@@ -417,20 +634,22 @@ export class MirageTracker {
     this.handlers.onStats?.(this.stats);
   }
 
-  private stopWorker(): void {
-    this.stopDetectionLoop();
-    if (this.worker !== undefined) {
-      this.worker.terminate();
-      this.worker = undefined;
-    }
+  private stopPool(): void {
+    this.stopSamplingLoop();
+    this.batchId += 1;
+    this.pool?.dispose();
+    this.pool = undefined;
     this.busy = false;
-    this.requestId = 0;
-    this.capture = undefined;
-    this.context = null;
+    this.swingRecorded = false;
+    this.frames.length = 0;
+    this.anchor = undefined;
+    this.trigger.reset();
+    this.input.reset();
     this.resultTimes.length = 0;
     this.latencies.length = 0;
     this.latency = 0;
     this.rate = 0;
+    this.latestBlob = undefined;
   }
 
   private stopCamera(): void {
@@ -442,6 +661,8 @@ export class MirageTracker {
       this.video.remove();
       this.video = undefined;
     }
+    this.capture = undefined;
+    this.context = null;
     this.previous = undefined;
     this.trail.length = 0;
   }

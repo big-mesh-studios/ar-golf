@@ -138,6 +138,27 @@ const paint = (
       context.stroke();
     }
   }
+
+  // The cheap skin blob updates every captured frame, unlike the delayed
+  // Mirage boxes, so it is the player's live “the camera sees my hand” cue.
+  const blob = tracker?.latestBlob;
+  if (blob !== undefined) {
+    const x = (blob.x / 1000) * width;
+    const y = (blob.y / 1000) * height;
+    context.strokeStyle = "rgba(251, 191, 36, 0.9)";
+    context.lineWidth = 1.6;
+    context.beginPath();
+    context.arc(x, y, 7, 0, Math.PI * 2);
+    context.moveTo(x - 11, y);
+    context.lineTo(x - 4, y);
+    context.moveTo(x + 4, y);
+    context.lineTo(x + 11, y);
+    context.moveTo(x, y - 11);
+    context.lineTo(x, y - 4);
+    context.moveTo(x, y + 4);
+    context.lineTo(x, y + 11);
+    context.stroke();
+  }
 };
 
 const paintPlaceholder = (

@@ -47,8 +47,21 @@ export default function App() {
   const [bootError, setBootError] = createSignal<string | null>(null);
 
   const autoSwing = (): void => {
-    if (world === undefined || !world.canSwing) return;
-    tracker?.simulateSwing();
+    if (world === undefined || !world.canSwing || tracker === undefined) return;
+
+    const outcome = tracker.triggerSwing();
+    if (outcome === "queued") {
+      showToast(
+        "Analysing your swing on the Mirage pool — a few seconds.",
+        "info",
+      );
+      return;
+    }
+    if (outcome === "busy") {
+      showToast("Still analysing the last swing.", "warn");
+      return;
+    }
+    tracker.simulateSwing();
   };
 
   onSettled(() => {
@@ -77,10 +90,13 @@ export default function App() {
           updateHud({ mirageMessage: "No hand in view — step back a little." });
           return;
         }
+        const source = frame.hand.rawNames.includes("skin blob")
+          ? "Skin fallback"
+          : frame.hand.direct
+            ? "Hand"
+            : "Person fallback";
         updateHud({
-          mirageMessage: `${frame.hand.direct ? "Hand" : "Person fallback"} · ${frame.hand.rawNames.join(
-            ", ",
-          )}`,
+          mirageMessage: `${source} · ${frame.hand.rawNames.join(", ")}`,
         });
       },
       onSwing: (recorded) => {

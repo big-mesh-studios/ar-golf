@@ -21,8 +21,8 @@ past the context window, this is the document to resume from.
   scorecard.
 - **Scoring:** strokes per player per hole, total strokes, and score relative to par.
   Turn order is “furthest from the pin plays next”, the usual golf honour rule.
-- **Feel:** readable, slightly stylised 3D; a slow-motion swing animation so the ~10 Hz
-  Mirage detections become a smooth 60 FPS swing; TV-broadcast camera on ball flight.
+- **Feel:** readable, slightly stylised 3D; a slow-motion swing animation so the captured
+  10 Hz swing window becomes a smooth 60 FPS replay; TV-broadcast camera on ball flight.
 
 ### Explicit non-goals for the first slice
 
@@ -36,15 +36,15 @@ past the context window, this is the document to resume from.
 
 ## 2. Hard constraints and how they shape the design
 
-| Constraint                                               | Consequence                                                                                                                                                  |
-| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Rendering must go through **RMSL** (`@random-mesh/rmsl`) | Use `@random-mesh/rmsl/scene` for scene graph, geometry, cameras and materials. Terrain and water are custom `NodeMaterial` subclasses, not raw GLSL.        |
-| HUD must be **Solid 2.0**                                | `solid-js@2.0.0-beta` + `@solidjs/web`; JSX compiled by `vite-plugin-solid`. No 1.x subpaths.                                                                |
-| Package manager **pnpm**, **monorepo**                   | `pnpm-workspace.yaml`, `apps/*`, `packages/*`. Pure logic lives in packages so tools can import it later.                                                    |
-| All LODs precomputed on load                             | Level generation runs in a worker and reports progress. No runtime meshing after the loading bar.                                                            |
-| Level is finite                                          | World bounds are known up front, so every chunk and every LOD can be baked once.                                                                             |
-| Mirage is ~10 detections/sec                             | Treat vision frames as a 10 Hz signal. Buffer them, interpolate to 60 FPS, and play the avatar swing at slow motion. Never couple physics to vision cadence. |
-| Webcam requirements                                      | Camera starts from a user gesture. The game remains playable in a simulated/mouse mode when the camera or model is unavailable.                              |
+| Constraint                                               | Consequence                                                                                                                                                                                                                        |
+| -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Rendering must go through **RMSL** (`@random-mesh/rmsl`) | Use `@random-mesh/rmsl/scene` for scene graph, geometry, cameras and materials. Terrain and water are custom `NodeMaterial` subclasses, not raw GLSL.                                                                              |
+| HUD must be **Solid 2.0**                                | `solid-js@2.0.0-beta` + `@solidjs/web`; JSX compiled by `vite-plugin-solid`. No 1.x subpaths.                                                                                                                                      |
+| Package manager **pnpm**, **monorepo**                   | `pnpm-workspace.yaml`, `apps/*`, `packages/*`. Pure logic lives in packages so tools can import it later.                                                                                                                          |
+| All LODs precomputed on load                             | Level generation runs in a worker and reports progress. No runtime meshing after the loading bar.                                                                                                                                  |
+| Level is finite                                          | World bounds are known up front, so every chunk and every LOD can be baked once.                                                                                                                                                   |
+| Mirage is ~1.5–2 s/frame on a phone                      | A 10 Hz skin blob notices the downswing; an eight-frame batch is decoded on four workers. Timestamp frames at capture, feed results in capture order, and replay the swing at slow motion. Never couple physics to vision cadence. |
+| Webcam requirements                                      | Camera starts from a user gesture. The game remains playable in a simulated/mouse mode when the camera or model is unavailable.                                                                                                    |
 
 ---
 
@@ -78,10 +78,10 @@ ar-golf/
           input.ts              # orbit drag, keyboard aim, club keys
         mirage/
           mirage-worker.ts      # Cactus WASM inference worker
+          worker-pool.ts        # 4 warm workers + 8-frame batch scheduler
           worker-protocol.ts
-          tracker.ts            # webcam capture + 10 Hz request loop
+          tracker.ts            # webcam capture, blob trigger, batch feeding
           swing-input.ts        # Mirage frames -> swing events
-          simulated.ts          # pointer / auto-demo swing source
         render/
           viewport.ts           # RMSL WebGLRenderer + resize observer
           terrain-material.ts   # RMSL node material for the course
@@ -121,6 +121,7 @@ ar-golf/
         types.ts
         parse.ts                # object list -> hand samples
         simulated.ts            # 10 Hz synthetic tracker
+        blob.ts                 # skin-colour blob + downswing trigger
         index.ts
         *.test.ts
   tools/
@@ -310,7 +311,7 @@ runs the script.
 `mirage-worker.ts` (module worker):
 
 ```ts
-main → worker: { type: "load", wasmUrl, modelUrl }
+main → worker: { type: "load", moduleUrl, wasmUrl, modelUrl }
 worker → main: { type: "progress", phase, loaded, total }
 worker → main: { type: "ready", loadMs }
 worker → main: { type: "unavailable", reason }
@@ -320,23 +321,38 @@ worker → main: { type: "result", id, ms, objects, raw }
 worker → main: { type: "error", id, message }
 ```
 
+- A pool of four warm workers (capped by core count) runs the batch. Each worker
+  owns its own engine instance and copy of the ~22 MB model; the engine state is
+  process-global per worker, so the model cannot be shared. More than four
+  workers only adds memory and thermal load on the devices we measured.
 - The worker allocates model bytes and RGB buffers in WASM memory, calls
   `cactus_load` / `cactus_describe`, frees them, and parses the JSON record.
-- Requests are serialised: the main thread never sends a new frame while one is in
-  flight. Stale frames are dropped, not queued.
+  Canvas captures arrive as RGBA and are packed to RGB inside the worker.
+- `worker-pool.ts` distributes an eight-frame batch round-robin and streams
+  outcomes back in capture order. The tracker never has more than one batch in
+  flight.
 - Options request only what the swing needs:
   `sections: ["objects"]`, `fields: ["bbox","score","position"]`, `conf: 0.2`,
   `max_objects: 16`, `max_tokens: 192`.
 
-### Webcam capture
+### Webcam capture and the swing trigger
 
 - Started only by an explicit “Enable Mirage” button (`getUserMedia`).
 - A hidden `<video>` plays the front camera.
-- Every ~100 ms, draw the video into a small offscreen canvas (mirrored), read back
-  packed RGB, and send it to the worker.
-- Inference latency and effective detections/sec are measured and shown in the HUD.
-- If the model assets are missing or loading fails, the HUD reports **Simulated tracker**
-  and the game stays fully playable with the pointer / auto-swing.
+- Every ~100 ms, draw the video into a 256×192 offscreen canvas and read RGBA.
+- A skin-colour blob detector (`packages/mirage/src/blob.ts`) runs on every
+  frame. It is the 10 Hz signal: when the blob sweeps right through the impact
+  gate after a backswing, the last eight frames (0.8 s) are frozen and sent to
+  the worker pool.
+- Mirage takes ~1.5–2 s per frame on a phone, so the batch is not real time.
+  Four workers decode eight frames in roughly 4–7 s. Each frame is timestamped
+  when captured, and results are fed to `SwingRecorder` in capture order, so the
+  delay does not change the swing geometry.
+- The HUD shows `Analysing swing · n/8 frames`. The manual **Swing** button
+  analyses the current buffer too, and falls back to the demo swing when Mirage
+  cannot find a crossing.
+- If the model assets are missing or loading fails, the HUD reports **Simulated
+  tracker** and the game stays fully playable with the auto-swing.
 
 ### Hand extraction
 

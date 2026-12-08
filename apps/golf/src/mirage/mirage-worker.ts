@@ -113,14 +113,21 @@ const fetchWithProgress = async (
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
   let loaded = 0;
+  let lastPosted = 0;
 
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
     chunks.push(value);
     loaded += value.byteLength;
-    post({ type: "progress", phase, loaded, total });
+    // Four workers each load the model. Throttle so the HUD is not flooded
+    // with thousands of progress messages on the main thread.
+    if (loaded - lastPosted >= 1_048_576) {
+      lastPosted = loaded;
+      post({ type: "progress", phase, loaded, total });
+    }
   }
+  post({ type: "progress", phase, loaded, total });
 
   const bytes = new Uint8Array(loaded);
   let offset = 0;
@@ -191,8 +198,39 @@ const load = async (request: LoadRequest): Promise<void> => {
   });
 };
 
+/**
+ * Mirage wants packed RGB, but the tracker captures RGBA from a canvas. The
+ * alpha byte is dropped here, in the worker, so the main thread only pays for
+ * the `getImageData` call. A pre-packed RGB buffer is accepted too, which keeps
+ * the protocol usable from tests and other callers.
+ */
+const packRgb = (
+  bytes: ArrayBuffer,
+  width: number,
+  height: number,
+): Uint8Array => {
+  const pixels = new Uint8Array(bytes);
+  const count = width * height;
+
+  if (pixels.byteLength === count * 3) return pixels;
+  if (pixels.byteLength !== count * 4) {
+    throw new Error(
+      `Expected ${count * 3} RGB or ${count * 4} RGBA bytes, got ${pixels.byteLength}`,
+    );
+  }
+
+  const rgb = new Uint8Array(count * 3);
+  for (let pixel = 0, source = 0; pixel < count; pixel += 1, source += 4) {
+    const target = pixel * 3;
+    rgb[target] = pixels[source]!;
+    rgb[target + 1] = pixels[source + 1]!;
+    rgb[target + 2] = pixels[source + 2]!;
+  }
+  return rgb;
+};
+
 const describe = (module: CactusModule, request: DetectRequest): string => {
-  const rgb = new Uint8Array(request.rgb);
+  const rgb = packRgb(request.rgb, request.width, request.height);
   const rgbPointer = module._malloc(rgb.byteLength);
   const optionsPointer = writeString(module, OPTIONS);
   const languagePointer = writeString(module, "");

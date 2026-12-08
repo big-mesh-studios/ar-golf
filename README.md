@@ -26,6 +26,11 @@ pnpm mirage:assets
 
 then open the game, press **Enable Mirage**, and allow camera access.
 
+Swing analysis is deliberately not real time. A cheap skin-blob trigger freezes
+the last ~0.8 s of frames when you swing, and four Mirage workers decode the
+batch, so the shot usually appears a few seconds after your swing. The HUD shows
+the analysis progress; the **Swing** button always works as a fallback.
+
 ## Checks
 
 ```bash
