@@ -31,6 +31,33 @@ the last ~0.8 s of frames when you swing, and four Mirage workers decode the
 batch, so the shot usually appears a few seconds after your swing. The HUD shows
 the analysis progress; the **Swing** button always works as a fallback.
 
+## Phone camera (Android)
+
+For PCs without a webcam, `apps/phone-cam` is a WebRTC spike that streams an
+Android phone's camera to the PC over the local network. It is a separate Gradle
+project, not a pnpm package.
+
+Build it in Android Studio or with `./gradlew assembleDebug`; see
+[`apps/phone-cam/README.md`](./apps/phone-cam/README.md) for setup and
+troubleshooting. Then host the PC test page:
+
+```bash
+pnpm webrtc:page
+```
+
+Open `http://127.0.0.1:9444/pc` and enter the `http://<phone-ip>:8765` URL shown
+by the app.
+
+## Deploy
+
+Pushes to `main` deploy the web game to GitHub Pages through
+`.github/workflows/pages.yml`. Enable it once in **Settings → Pages → Build and
+deployment → Source: GitHub Actions**.
+
+The workflow runs the type checks and tests, tries to fetch the large Mirage
+assets, builds `apps/golf/dist`, and publishes it. If the Mirage download fails,
+the game still deploys and runs in simulated mode.
+
 ## Checks
 
 ```bash

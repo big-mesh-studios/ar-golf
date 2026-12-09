@@ -7,3 +7,10 @@ dist-*
 .idea
 apps/golf/public/mirage/*
 !apps/golf/public/mirage/.gitkeep
+
+# Android spike build output
+apps/phone-cam/.gradle
+apps/phone-cam/**/build
+apps/phone-cam/local.properties
+apps/phone-cam/.cxx
+apps/phone-cam/captures

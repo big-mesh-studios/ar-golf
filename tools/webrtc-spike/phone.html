@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>WebRTC spike — fake phone</title>
+    <style>
+      body {
+        margin: 0;
+        background: #08121d;
+        color: #b7d8ef;
+        font:
+          13px ui-monospace,
+          monospace;
+      }
+      canvas {
+        display: block;
+        width: 640px;
+        height: 480px;
+      }
+      pre {
+        padding: 8px;
+        max-height: 35vh;
+        overflow: auto;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="source" width="640" height="480"></canvas>
+    <pre id="log"></pre>
+    <script>
+      window.__phoneLog = [];
+      window.__phoneReady = false;
+
+      const log = (...args) => {
+        const line = `${new Date().toISOString()} ${args.map(String).join(" ")}`;
+        window.__phoneLog.push(line);
+        document.getElementById("log").textContent = window.__phoneLog
+          .slice(-16)
+          .join("\n");
+      };
+
+      const canvas = document.getElementById("source");
+      const context = canvas.getContext("2d");
+      const WIDTH = canvas.width;
+      const HEIGHT = canvas.height;
+      const BLOCK = WIDTH / 20; // 32 px
+      const BAR_HEIGHT = 40;
+
+      let frame = 0;
+      const draw = () => {
+        frame += 1;
+        context.fillStyle = "#16324f";
+        context.fillRect(0, 0, WIDTH, HEIGHT);
+        context.fillStyle = "#2c5a3e";
+        context.fillRect(0, 360, WIDTH, 120);
+
+        // A skin-toned "hand" moving across the frame.
+        const x = 320 + Math.sin(frame / 12) * 180;
+        context.fillStyle = "rgb(205, 150, 120)";
+        context.beginPath();
+        context.arc(x, 240, 46, 0, Math.PI * 2);
+        context.fill();
+
+        // 20-block barcode: [white, black, 16 data bits, black, white].
+        // The data is Date.now() quantised to 20 ms, so the PC can measure
+        // end-to-end video latency from the decoded tick.
+        const tick = Math.floor(Date.now() / 20) & 0xffff;
+        window.__phoneTick = tick;
+        window.__phoneFrame = frame;
+        for (let i = 0; i < 20; i += 1) {
+          let bit;
+          if (i === 0 || i === 19) bit = 1;
+          else if (i === 1 || i === 18) bit = 0;
+          else bit = (tick >> (i - 2)) & 1;
+          context.fillStyle = bit === 1 ? "#ffffff" : "#000000";
+          context.fillRect(i * BLOCK, 0, BLOCK, BAR_HEIGHT);
+        }
+      };
+
+      draw();
+      const stream = canvas.captureStream(30);
+      window.__phoneStream = stream;
+      window.__phoneSettings =
+        stream.getVideoTracks()[0]?.getSettings?.() ?? null;
+      window.__phoneReady = true;
+      log("phone ready", JSON.stringify(window.__phoneSettings));
+
+      setInterval(draw, 33);
+
+      const waitIce = (connection, timeoutMs) => {
+        if (connection.iceGatheringState === "complete")
+          return Promise.resolve();
+        return new Promise((resolve) => {
+          const done = () => {
+            clearTimeout(timer);
+            connection.removeEventListener("icegatheringstatechange", check);
+            resolve();
+          };
+          const check = () => {
+            if (connection.iceGatheringState === "complete") done();
+          };
+          const timer = setTimeout(done, timeoutMs);
+          connection.addEventListener("icegatheringstatechange", check);
+        });
+      };
+
+      let peer;
+      const localCandidates = [];
+
+      const handleOffer = async (offer) => {
+        if (peer) peer.close();
+        peer = new RTCPeerConnection({ iceServers: [] });
+        window.__phonePeer = peer;
+        peer.onicecandidate = (event) => {
+          if (event.candidate) {
+            localCandidates.push(event.candidate.candidate);
+            log("candidate", event.candidate.candidate);
+          }
+        };
+        peer.onconnectionstatechange = () =>
+          log("connection", peer.connectionState);
+        peer.oniceconnectionstatechange = () =>
+          log("ice", peer.iceConnectionState);
+
+        for (const track of stream.getTracks()) {
+          peer.addTrack(track, stream);
+        }
+
+        await peer.setRemoteDescription(offer);
+        const answer = await peer.createAnswer();
+        await peer.setLocalDescription(answer);
+        await waitIce(peer, 3000);
+
+        log("answer created", peer.iceGatheringState);
+        await fetch("/phone/answer", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(peer.localDescription),
+        });
+
+        window.__phoneResult = {
+          connectionState: peer.connectionState,
+          iceConnectionState: peer.iceConnectionState,
+          iceGatheringState: peer.iceGatheringState,
+          candidates: localCandidates.slice(),
+          sdp: peer.localDescription?.sdp ?? "",
+          settings: window.__phoneSettings,
+        };
+        log("answer sent");
+      };
+
+      const poll = async () => {
+        for (;;) {
+          try {
+            const response = await fetch("/phone/offer", { cache: "no-store" });
+            if (response.status === 200) {
+              const offer = await response.json();
+              log("offer received", offer.type);
+              await handleOffer(offer);
+            }
+          } catch (error) {
+            log("poll error", String(error));
+          }
+          await new Promise((resolve) => setTimeout(resolve, 150));
+        }
+      };
+
+      poll();
+    </script>
+  </body>
+</html>

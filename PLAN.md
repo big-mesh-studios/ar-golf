@@ -95,6 +95,10 @@ ar-golf/
           TrackerPip.tsx        # webcam + Mirage overlay
           Toast.tsx
           hud.module.css
+    phone-cam/                  # Android WebRTC camera spike (Gradle, not pnpm)
+      app/src/main/java/dev/argolf/phonecam/
+      app/src/main/AndroidManifest.xml
+      README.md
   packages/
     course/                     # pure, deterministic, no DOM
       src/
@@ -353,6 +357,22 @@ worker → main: { type: "error", id, message }
   cannot find a crossing.
 - If the model assets are missing or loading fails, the HUD reports **Simulated
   tracker** and the game stays fully playable with the auto-swing.
+
+### Phone camera transport (spike)
+
+Many PCs have no webcam. `apps/phone-cam` is a minimal Android app that turns a
+phone into a WebRTC camera on the same LAN:
+
+- The phone hosts a tiny HTTP signalling endpoint (`POST /offer`, non-trickle
+  ICE) and answers with its camera track. No STUN/TURN is needed on a home LAN.
+- The PC creates a recvonly offer and consumes the `ontrack` MediaStream
+  directly. The existing tracker can use it through the same hidden `<video>`
+  as a local camera.
+- 640×480 at 30 fps; VP8/H.264 is negotiated by WebRTC.
+- The spike is foreground-only. The full app will add a foreground service,
+  pairing token, and reconnection.
+- `tools/webrtc-spike` is the browser-to-browser harness that validated the
+  signalling, mDNS/ICE behaviour and end-to-end latency before the Android side.
 
 ### Hand extraction
 

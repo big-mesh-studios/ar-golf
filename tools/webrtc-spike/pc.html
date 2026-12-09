@@ -1,0 +1,561 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>WebRTC spike — PC peer</title>
+    <style>
+      body {
+        margin: 0;
+        padding: 16px;
+        background: #08121d;
+        color: #b7d8ef;
+        font:
+          13px ui-monospace,
+          monospace;
+      }
+      h1 {
+        font:
+          600 18px ui-sans-serif,
+          system-ui,
+          sans-serif;
+        color: #e2e8f0;
+        margin: 0 0 4px;
+      }
+      p.hint {
+        color: #94a3b8;
+        font:
+          12px ui-sans-serif,
+          system-ui,
+          sans-serif;
+        max-width: 760px;
+      }
+      form {
+        display: none;
+        gap: 8px;
+        align-items: center;
+        margin: 12px 0;
+        flex-wrap: wrap;
+      }
+      input {
+        width: 320px;
+        max-width: 80vw;
+        padding: 8px 10px;
+        border-radius: 8px;
+        border: 1px solid #1e3a52;
+        background: #0f2233;
+        color: #e2e8f0;
+        font:
+          13px ui-monospace,
+          monospace;
+      }
+      button {
+        padding: 8px 14px;
+        border-radius: 8px;
+        border: 0;
+        background: #38bdf8;
+        color: #08121d;
+        font:
+          600 13px ui-sans-serif,
+          system-ui,
+          sans-serif;
+        cursor: pointer;
+      }
+      button:disabled {
+        opacity: 0.6;
+        cursor: default;
+      }
+      video {
+        display: block;
+        width: 480px;
+        max-width: 100%;
+        background: #000;
+        border-radius: 12px;
+        margin-top: 12px;
+      }
+      pre {
+        max-height: 32vh;
+        overflow: auto;
+        padding: 10px;
+        background: #0b1a28;
+        border-radius: 10px;
+        white-space: pre-wrap;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>WebRTC spike — PC peer</h1>
+    <p class="hint">
+      Start the phone app, copy the signalling URL it shows, and enter it here.
+      The automated harness passes <code>?signal=...</code> instead.
+    </p>
+
+    <form id="connect-form">
+      <label for="signal-input">Phone signalling URL</label>
+      <input
+        id="signal-input"
+        autocomplete="off"
+        spellcheck="false"
+        placeholder="http://192.168.1.42:8765"
+      />
+      <button type="submit">Connect</button>
+    </form>
+
+    <video id="remote" autoplay playsinline muted></video>
+    <pre id="result"></pre>
+    <pre id="log"></pre>
+
+    <script>
+      const params = new URLSearchParams(location.search);
+      const querySignal = params.get("signal");
+      const form = document.getElementById("connect-form");
+      const input = document.getElementById("signal-input");
+      const video = document.getElementById("remote");
+
+      video.muted = true;
+      video.playsInline = true;
+
+      let activePeer = null;
+
+      window.__pcLog = [];
+      const log = (...args) => {
+        const line = `${new Date().toISOString()} ${args.map(String).join(" ")}`;
+        window.__pcLog.push(line);
+        document.getElementById("log").textContent = window.__pcLog
+          .slice(-20)
+          .join("\n");
+      };
+      const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+      const showResult = (result) => {
+        document.getElementById("result").textContent = JSON.stringify(
+          result,
+          null,
+          2,
+        );
+      };
+
+      const waitIce = (connection, timeoutMs) => {
+        if (connection.iceGatheringState === "complete") {
+          return Promise.resolve();
+        }
+        return new Promise((resolve) => {
+          const done = () => {
+            clearTimeout(timer);
+            connection.removeEventListener("icegatheringstatechange", check);
+            resolve();
+          };
+          const check = () => {
+            if (connection.iceGatheringState === "complete") done();
+          };
+          const timer = setTimeout(done, timeoutMs);
+          connection.addEventListener("icegatheringstatechange", check);
+        });
+      };
+
+      const sdpCandidates = (sdp) =>
+        (sdp ?? "")
+          .split("\n")
+          .filter((line) => line.startsWith("a=candidate:"));
+
+      const candidateType = (line) => {
+        const parts = line.split(" ");
+        const index = parts.indexOf("typ");
+        return index >= 0 ? parts[index + 1] : "?";
+      };
+
+      const typeCounts = (lines) =>
+        lines.reduce((counts, line) => {
+          const type = candidateType(line);
+          counts[type] = (counts[type] ?? 0) + 1;
+          return counts;
+        }, {});
+
+      const decodeBarcode = (data, width, height) => {
+        const block = width / 20;
+        const row = Math.max(2, Math.floor(height / 2));
+        const bits = [];
+        for (let index = 0; index < 20; index += 1) {
+          const x = Math.floor((index + 0.5) * block);
+          const offset = (row * width + x) * 4;
+          const luma = (data[offset] + data[offset + 1] + data[offset + 2]) / 3;
+          bits.push(luma > 128 ? 1 : 0);
+        }
+        // Markers: white, black, ..., black, white.
+        if (
+          bits[0] !== 1 ||
+          bits[1] !== 0 ||
+          bits[18] !== 0 ||
+          bits[19] !== 1
+        ) {
+          return null;
+        }
+        let tick = 0;
+        for (let bit = 0; bit < 16; bit += 1) {
+          tick |= bits[2 + bit] << bit;
+        }
+        return tick;
+      };
+
+      const countSkin = (data) => {
+        let count = 0;
+        for (let index = 0; index < data.length; index += 4) {
+          const r = data[index];
+          const g = data[index + 1];
+          const b = data[index + 2];
+          if (
+            r > 95 &&
+            g > 40 &&
+            b > 20 &&
+            Math.max(r, g, b) - Math.min(r, g, b) > 15 &&
+            Math.abs(r - g) > 15 &&
+            r > g &&
+            r > b
+          ) {
+            count += 1;
+          }
+        }
+        return count;
+      };
+
+      const normalizeSignal = (value) => {
+        const trimmed = value.trim().replace(/\/+$/, "");
+        if (trimmed === "") throw new Error("Enter the phone signalling URL");
+        return /^https?:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`;
+      };
+
+      async function start(rawSignal) {
+        const signalBase = normalizeSignal(rawSignal);
+        if (activePeer) {
+          try {
+            activePeer.close();
+          } catch {
+            // ignore
+          }
+          activePeer = null;
+        }
+
+        window.__result = null;
+        window.__pcLog = [];
+        video.srcObject = null;
+        log("connecting to", signalBase);
+
+        const localCandidates = [];
+        const peer = new RTCPeerConnection({ iceServers: [] });
+        activePeer = peer;
+
+        peer.onicecandidate = (event) => {
+          if (event.candidate) localCandidates.push(event.candidate.candidate);
+        };
+        peer.onconnectionstatechange = () =>
+          log("connection", peer.connectionState);
+        peer.oniceconnectionstatechange = () =>
+          log("ice", peer.iceConnectionState);
+        peer.onicegatheringstatechange = () =>
+          log("gather", peer.iceGatheringState);
+        peer.ontrack = (event) => {
+          log("ontrack", event.track.kind, event.streams.length);
+          const stream = event.streams[0] ?? new MediaStream([event.track]);
+          window.__pcStream = stream;
+          video.srcObject = stream;
+          video.play().catch((error) => log("play error", String(error)));
+        };
+
+        const setupStarted = performance.now();
+        peer.addTransceiver("video", { direction: "recvonly" });
+        const offer = await peer.createOffer();
+        await peer.setLocalDescription(offer);
+        await waitIce(peer, 3000);
+        log("offer ready", peer.iceGatheringState);
+
+        const response = await fetch(`${signalBase}/offer`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(peer.localDescription),
+        });
+        if (!response.ok) {
+          throw new Error(
+            `signalling HTTP ${response.status}: ${await response.text()}`,
+          );
+        }
+        const answer = await response.json();
+        await peer.setRemoteDescription(answer);
+        const setupMs = Math.round(performance.now() - setupStarted);
+        log("answer applied", setupMs, "ms");
+
+        const connectedAt = performance.now();
+        while (
+          peer.connectionState !== "connected" &&
+          performance.now() - connectedAt < 15_000
+        ) {
+          await sleep(100);
+        }
+        const connectedMs = Math.round(performance.now() - connectedAt);
+
+        const frameAt = performance.now();
+        while (
+          !(video.readyState >= 2 && video.videoWidth > 0) &&
+          performance.now() - frameAt < 15_000
+        ) {
+          await sleep(50);
+        }
+        const firstFrameMs = Math.round(performance.now() - frameAt);
+        const width = video.videoWidth;
+        const height = video.videoHeight;
+        log("connected", peer.connectionState, "video", width, height);
+
+        const barcodeCanvas = document.createElement("canvas");
+        const blobCanvas = document.createElement("canvas");
+        barcodeCanvas.width = width;
+        barcodeCanvas.height = Math.max(4, Math.floor(height * (40 / 480)));
+        blobCanvas.width = 256;
+        blobCanvas.height = 192;
+        const barcodeContext = barcodeCanvas.getContext("2d", {
+          willReadFrequently: true,
+        });
+        const blobContext = blobCanvas.getContext("2d", {
+          willReadFrequently: true,
+        });
+
+        const latencies = [];
+        let samples = 0;
+        let barcodeSamples = 0;
+        let blobSamples = 0;
+        let blobHits = 0;
+        let lastBlob = 0;
+        let barcodeDebug = null;
+        const readInbound = async () => {
+          const stats = await peer.getStats();
+          let value = null;
+          stats.forEach((report) => {
+            if (report.type === "inbound-rtp" && report.kind === "video") {
+              value = {
+                framesReceived: report.framesReceived ?? 0,
+                bytesReceived: report.bytesReceived ?? 0,
+              };
+            }
+          });
+          return value;
+        };
+        const inboundBefore = await readInbound();
+        const sampleStarted = performance.now();
+
+        while (performance.now() - sampleStarted < 6000) {
+          if (video.readyState >= 2 && video.videoWidth > 0) {
+            const vw = video.videoWidth;
+            const vh = video.videoHeight;
+            const barHeight = Math.max(4, Math.floor(vh * (40 / 480)));
+            if (
+              barcodeCanvas.width !== vw ||
+              barcodeCanvas.height !== barHeight
+            ) {
+              barcodeCanvas.width = vw;
+              barcodeCanvas.height = barHeight;
+            }
+            barcodeContext.drawImage(
+              video,
+              0,
+              0,
+              vw,
+              barHeight,
+              0,
+              0,
+              vw,
+              barHeight,
+            );
+            const strip = barcodeContext.getImageData(0, 0, vw, barHeight);
+            if (barcodeDebug === null) {
+              const block = vw / 20;
+              const row = Math.max(2, Math.floor(barHeight / 2));
+              const luma = [];
+              for (let index = 0; index < 20; index += 1) {
+                const x = Math.floor((index + 0.5) * block);
+                const offset = (row * vw + x) * 4;
+                luma.push(
+                  Math.round(
+                    (strip.data[offset] +
+                      strip.data[offset + 1] +
+                      strip.data[offset + 2]) /
+                      3,
+                  ),
+                );
+              }
+              barcodeDebug = {
+                vw,
+                vh,
+                barHeight,
+                row,
+                block,
+                luma,
+                bits: luma.map((value) => (value > 128 ? 1 : 0)),
+                tick: decodeBarcode(strip.data, strip.width, strip.height),
+              };
+            }
+            const tick = decodeBarcode(strip.data, strip.width, strip.height);
+            if (tick !== null) {
+              const pcTick = Math.floor(Date.now() / 20);
+              const ageTicks = (pcTick - tick) & 0xffff;
+              const latency = ageTicks * 20;
+              if (latency >= 0 && latency < 5000) {
+                latencies.push(latency);
+                barcodeSamples += 1;
+              }
+            }
+            samples += 1;
+
+            const now = performance.now();
+            if (now - lastBlob >= 100) {
+              lastBlob = now;
+              blobContext.drawImage(video, 0, 0, 256, 192);
+              const pixels = blobContext.getImageData(0, 0, 256, 192).data;
+              blobSamples += 1;
+              if (countSkin(pixels) >= 40) blobHits += 1;
+            }
+          }
+          await sleep(1000 / 30);
+        }
+
+        const elapsedMs = performance.now() - sampleStarted;
+        const inboundAfter = await readInbound();
+        const sorted = [...latencies].sort((a, b) => a - b);
+        const percentile = (p) =>
+          sorted.length === 0
+            ? null
+            : sorted[
+                Math.min(sorted.length - 1, Math.floor(sorted.length * p))
+              ];
+
+        const reports = [];
+        const stats = await peer.getStats();
+        stats.forEach((report) => reports.push(report));
+        const byId = new Map(reports.map((report) => [report.id, report]));
+        let inbound = null;
+        let pair = null;
+        for (const report of reports) {
+          if (report.type === "inbound-rtp" && report.kind === "video") {
+            const codec = byId.get(report.codecId);
+            inbound = {
+              framesReceived: report.framesReceived ?? null,
+              bytesReceived: report.bytesReceived ?? null,
+              packetsLost: report.packetsLost ?? null,
+              jitter: report.jitter ?? null,
+              frameWidth: report.frameWidth ?? null,
+              frameHeight: report.frameHeight ?? null,
+              framesPerSecond: report.framesPerSecond ?? null,
+              codec: codec?.mimeType ?? null,
+            };
+          }
+          if (
+            report.type === "candidate-pair" &&
+            (report.state === "succeeded" || report.nominated === true)
+          ) {
+            pair = {
+              state: report.state ?? null,
+              currentRoundTripTime:
+                report.currentRoundTripTime != null
+                  ? Math.round(report.currentRoundTripTime * 10_000) / 10
+                  : null,
+              availableIncomingBitrate: report.availableIncomingBitrate ?? null,
+            };
+          }
+        }
+
+        const localSdp = peer.localDescription?.sdp ?? "";
+        const remoteSdp = peer.remoteDescription?.sdp ?? "";
+        const localCandidatesInSdp = sdpCandidates(localSdp);
+        const remoteCandidatesInSdp = sdpCandidates(remoteSdp);
+
+        window.__result = {
+          ok: peer.connectionState === "connected" && width > 0,
+          signaling: signalBase,
+          connectionState: peer.connectionState,
+          iceConnectionState: peer.iceConnectionState,
+          setupMs,
+          connectedMs,
+          firstFrameMs,
+          width,
+          height,
+          elapsedMs: Math.round(elapsedMs),
+          samples,
+          barcodeSamples,
+          barcodeDebug,
+          latency: {
+            avg:
+              sorted.length === 0
+                ? null
+                : Math.round(
+                    sorted.reduce((sum, value) => sum + value, 0) /
+                      sorted.length,
+                  ),
+            min: sorted[0] ?? null,
+            max: sorted[sorted.length - 1] ?? null,
+            p50: percentile(0.5),
+            p90: percentile(0.9),
+          },
+          blobSamples,
+          blobHits,
+          inbound,
+          sequenceFps:
+            inboundBefore && inboundAfter
+              ? Math.round(
+                  ((inboundAfter.framesReceived -
+                    inboundBefore.framesReceived) /
+                    elapsedMs) *
+                    1000 *
+                    10,
+                ) / 10
+              : (inbound?.framesPerSecond ?? null),
+          bytesPerSecond:
+            inboundBefore && inboundAfter
+              ? Math.round(
+                  ((inboundAfter.bytesReceived - inboundBefore.bytesReceived) /
+                    elapsedMs) *
+                    1000,
+                )
+              : null,
+          pair,
+          localCandidateTypes: typeCounts(localCandidatesInSdp),
+          remoteCandidateTypes: typeCounts(remoteCandidatesInSdp),
+          localHasMdns: localSdp.includes(".local"),
+          remoteHasMdns: remoteSdp.includes(".local"),
+          localCandidates: localCandidatesInSdp,
+          remoteCandidates: remoteCandidatesInSdp,
+          logs: window.__pcLog,
+        };
+        showResult(window.__result);
+        log("result ready");
+      }
+
+      if (querySignal) {
+        start(querySignal).catch((error) => {
+          window.__result = {
+            ok: false,
+            error: String(error?.stack ?? error),
+            logs: window.__pcLog,
+          };
+          showResult(window.__result);
+          log("error", String(error));
+        });
+      } else {
+        form.style.display = "flex";
+        form.addEventListener("submit", (event) => {
+          event.preventDefault();
+          const button = form.querySelector("button");
+          button.disabled = true;
+          start(input.value)
+            .catch((error) => {
+              window.__result = {
+                ok: false,
+                error: String(error?.stack ?? error),
+                logs: window.__pcLog,
+              };
+              showResult(window.__result);
+              log("error", String(error));
+            })
+            .finally(() => {
+              button.disabled = false;
+            });
+        });
+      }
+    </script>
+  </body>
+</html>
