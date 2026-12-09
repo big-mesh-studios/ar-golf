@@ -431,7 +431,7 @@ class PhoneCamController(private val context: Context) {
   }
 
   private fun rtcConfiguration(): PeerConnection.RTCConfiguration =
-    PeerConnection.RTCConfiguration(emptyList<org.webrtc.IceServer>()).apply {
+    PeerConnection.RTCConfiguration(mutableListOf<PeerConnection.IceServer>()).apply {
       sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
       bundlePolicy = PeerConnection.BundlePolicy.MAXBUNDLE
       rtcpMuxPolicy = PeerConnection.RtcpMuxPolicy.REQUIRE
