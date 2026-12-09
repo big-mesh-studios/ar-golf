@@ -641,7 +641,7 @@ class PhoneCamController(private val context: Context) {
   }
 
   private fun encodeJpeg(frame: VideoFrame): ByteArray? {
-    val i420 = frame.buffer.toI420()
+    val i420 = frame.buffer.toI420() ?: return null
     try {
       val width = i420.width
       val height = i420.height

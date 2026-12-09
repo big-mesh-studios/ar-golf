@@ -59,32 +59,44 @@ jobs:
               raise SystemExit(0)
 
           lines = path.read_text(errors="replace").splitlines()
-          start = next(
-              (i for i, line in enumerate(lines) if "What went wrong" in line),
-              None,
-          )
-          if start is not None:
-              selected = lines[start : start + 50]
-          else:
-              matches = [
-                  line
-                  for line in lines
-                  if re.search(
-                      r"(FAILURE|error:|Caused by|Could not|Exception|e: )",
-                      line,
-                      re.I,
-                  )
-              ]
-              selected = matches[-50:] or lines[-50:]
+          ansi = re.compile(r"\x1b\[[0-9;]*m")
+          lines = [ansi.sub("", line) for line in lines]
 
-          message = "\n".join(selected)
-          message = re.sub(r"\x1b\[[0-9;]*m", "", message)
-          message = (
-              message.replace("%", "%25")
-              .replace("\r", "")
-              .replace("\n", "%0A")
-          )
-          print(f"::error title=Gradle build failed::{message}")
+          def emit(title, message):
+              message = (
+                  message.replace("%", "%25")
+                  .replace("\r", "")
+                  .replace("\n", "%0A")
+              )
+              print(f"::error title={title}::{message}")
+
+          compiler_errors = [
+              line.strip()
+              for line in lines
+              if line.lstrip().startswith(("e: ", "error: "))
+          ]
+          if compiler_errors:
+              for line in compiler_errors[:20]:
+                  emit("Kotlin compile error", line)
+          else:
+              start = next(
+                  (i for i, line in enumerate(lines) if "What went wrong" in line),
+                  None,
+              )
+              if start is not None:
+                  selected = lines[start : start + 50]
+              else:
+                  matches = [
+                      line
+                      for line in lines
+                      if re.search(
+                          r"(FAILURE|error:|Caused by|Could not|Exception)",
+                          line,
+                          re.I,
+                      )
+                  ]
+                  selected = matches[-50:] or lines[-50:]
+              emit("Gradle build failed", "\n".join(selected))
           PY
 
       - name: Upload APK
