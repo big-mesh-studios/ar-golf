@@ -202,7 +202,9 @@ export default function App() {
           onClub={(club) => world?.setClub(club)}
           onAim={(direction) => world?.nudgeAim(direction)}
           onSwing={autoSwing}
-          onConnectPhone={(url) => void tracker?.enablePhone(url)}
+          onConnectPhone={(url, transport) =>
+            void tracker?.enablePhone(url, transport)
+          }
           onLocalCamera={() => void tracker?.enable()}
           onSimulated={() => tracker?.useSimulated()}
         />

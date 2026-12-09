@@ -32,6 +32,7 @@ import {
   connectPhoneCamera,
   PhoneCameraError,
   type PhoneCameraConnection,
+  type PhoneTransport,
 } from "../camera/phone-camera";
 import { SwingInput } from "./swing-input";
 import { MiragePool, type PoolFrame, type PoolResult } from "./worker-pool";
@@ -96,10 +97,17 @@ const messageFor = (status: MirageStatus): string => {
   }
 };
 
-const readyMessageFor = (source: CameraSource): string =>
-  source === "phone"
-    ? "Phone camera connected. Swing analysis lags a few seconds."
-    : "This PC's webcam is connected. Swing analysis lags a few seconds.";
+const readyMessageFor = (
+  source: CameraSource,
+  transport?: PhoneTransport,
+): string => {
+  if (source === "phone") {
+    return transport === "jpeg"
+      ? "Phone camera connected via JPEG fallback. Swing analysis lags a few seconds."
+      : "Phone camera connected. Swing analysis lags a few seconds.";
+  }
+  return "This PC's webcam is connected. Swing analysis lags a few seconds.";
+};
 
 export class MirageTracker {
   readonly input: SwingInput;
@@ -111,6 +119,7 @@ export class MirageTracker {
 
   private pool: MiragePool | undefined;
   private phone: PhoneCameraConnection | undefined;
+  private phoneTransport: PhoneTransport | undefined;
   private sourceKind: CameraSource = "none";
   private sourceToken = 0;
   private video: HTMLVideoElement | undefined;
@@ -173,7 +182,9 @@ export class MirageTracker {
   get sourceLabel(): string {
     switch (this.sourceKind) {
       case "phone":
-        return "phone cam";
+        return this.phoneTransport === "jpeg"
+          ? "phone cam · jpeg"
+          : "phone cam";
       case "local":
         return "this PC's webcam";
       case "simulated":
@@ -238,7 +249,10 @@ export class MirageTracker {
    * Connects to the Android phone camera at `baseUrl` (for example
    * `http://192.168.1.42:8765`) and starts the same worker pool.
    */
-  async enablePhone(baseUrl: string): Promise<MirageStatus> {
+  async enablePhone(
+    baseUrl: string,
+    transport: "auto" | PhoneTransport = "auto",
+  ): Promise<MirageStatus> {
     this.stopSimulatedIdle();
     this.stopSource();
     const token = this.sourceToken;
@@ -247,16 +261,20 @@ export class MirageTracker {
 
     let connection: PhoneCameraConnection;
     try {
-      connection = await connectPhoneCamera(baseUrl);
+      connection = await connectPhoneCamera(baseUrl, { transport });
     } catch (error) {
       if (token !== this.sourceToken) return this.mode;
-      this.failToSimulated(
+      const detail =
         error instanceof PhoneCameraError
           ? error.message
           : `Could not connect to the phone camera: ${
               error instanceof Error ? error.message : String(error)
-            }`,
-      );
+            }`;
+      const hint =
+        transport === "webrtc"
+          ? " Try the JPEG fallback in the Camera dialog."
+          : "";
+      this.failToSimulated(`${detail}${hint}`);
       return this.mode;
     }
 
@@ -266,6 +284,7 @@ export class MirageTracker {
     }
 
     this.phone = connection;
+    this.phoneTransport = connection.transport;
     connection.onStateChange = (state) => this.handlePhoneState(state);
     this.stream = connection.stream;
     this.video = this.createVideo(connection.stream);
@@ -375,7 +394,10 @@ export class MirageTracker {
         }
         this.failures = 0;
         this.startedAt = performance.now();
-        this.setStatus("ready", readyMessageFor(this.sourceKind));
+        this.setStatus(
+          "ready",
+          readyMessageFor(this.sourceKind, this.phoneTransport),
+        );
         this.startSamplingLoop();
         return this.mode;
       })
@@ -710,7 +732,7 @@ export class MirageTracker {
 
     if (state === "connected") {
       if (this.mode === "ready") {
-        this.setStatus("ready", readyMessageFor("phone"));
+        this.setStatus("ready", readyMessageFor("phone", this.phoneTransport));
       }
       return;
     }
@@ -759,6 +781,7 @@ export class MirageTracker {
     this.stopPhone();
     this.stopCamera();
     this.sourceKind = "none";
+    this.phoneTransport = undefined;
   }
 
   private stopPhone(): void {

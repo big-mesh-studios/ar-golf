@@ -25,8 +25,8 @@ Cactus Mirage model:
 pnpm mirage:assets
 ```
 
-Then open the game, press **Camera**, and choose **Connect phone** or **Use this
-PC's webcam**.
+Then open the game, press **Camera**, and choose **Connect WebRTC**, **JPEG
+fallback**, or **Use this PC's webcam**.
 
 Swing analysis is deliberately not real time. A cheap skin-blob trigger freezes
 the last ~0.8 s of frames when you swing, and four Mirage workers decode the
@@ -43,23 +43,32 @@ GitHub Actions APK workflow. See
 [`apps/phone-cam/README.md`](./apps/phone-cam/README.md) for setup and
 troubleshooting.
 
+The phone serves two transports:
+
+- **WebRTC** on `http://<phone-ip>:8765` — native `MediaStream`, lowest latency.
+- **JPEG over WebSocket** on `ws://<phone-ip>:8766/camera` — plain TCP fallback
+  for networks or PCs where the WebRTC ICE handshake stalls. The game derives
+  this from the 8765 URL; you only enter the HTTP URL.
+
 To play:
 
 1. Open **AR Golf Phone Cam** on the phone, tap **Start camera**, and note the
    `http://<phone-ip>:8765` URL.
-2. In the game, click **Camera → Connect phone** and enter that URL.
-3. Keep both devices on the same Wi-Fi or hotspot.
+2. In the game, click **Camera**, enter that URL, and press **Connect WebRTC**.
+3. If the HUD stays on _connecting_, reopen **Camera** and press **JPEG
+   fallback** instead.
+4. Keep both devices on the same Wi-Fi or hotspot.
 
-The PC gets a native WebRTC `MediaStream`; no PC webcam is needed. The game's
-tracker, blob trigger and Mirage pool work exactly as they do with a local
-webcam.
+WebRTC still feeds the tracker directly. The JPEG fallback decodes frames into a
+hidden canvas and exposes a canvas capture stream, so the tracker, blob trigger
+and Mirage pool behave identically. For transport diagnostics only,
+`pnpm webrtc:page` hosts the standalone test page at
+`http://127.0.0.1:9444/pc`.
 
-For transport diagnostics only, `pnpm webrtc:page` hosts the standalone test page
-at `http://127.0.0.1:9444/pc`.
-
-> The phone uses HTTP signalling. Browsers block an `http://` phone URL from an
-> HTTPS game page (mixed content), so use the local `http://` dev server for the
-> phone camera. The HTTPS GitHub Pages build can still use a local PC webcam.
+> The phone uses HTTP signalling. Browsers block an `http://` phone URL and a
+> `ws://` fallback from an HTTPS game page (mixed content), so use the local
+> `http://` dev server for the phone camera. The HTTPS GitHub Pages build can
+> still use a local PC webcam.
 
 ## Deploy
 

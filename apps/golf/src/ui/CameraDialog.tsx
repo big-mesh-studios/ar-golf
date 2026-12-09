@@ -1,11 +1,12 @@
 import { createSignal } from "solid-js";
 import { normalizePhoneUrl } from "../camera/phone-address";
+import type { PhoneTransport } from "../camera/phone-camera";
 import { hud } from "./state";
 import styles from "./hud.module.css";
 
 export interface CameraDialogProps {
   readonly onClose: () => void;
-  readonly onConnectPhone: (url: string) => void;
+  readonly onConnectPhone: (url: string, transport: PhoneTransport) => void;
   readonly onLocalCamera: () => void;
   readonly onSimulated: () => void;
 }
@@ -32,6 +33,20 @@ const storeUrl = (url: string): void => {
 export function CameraDialog(props: CameraDialogProps) {
   const [url, setUrl] = createSignal(readStoredUrl());
   const [error, setError] = createSignal<string | undefined>();
+
+  const connect = (transport: PhoneTransport): void => {
+    const normalized = normalizePhoneUrl(url());
+    if (normalized === undefined) {
+      setError(
+        "Enter the phone URL shown by the app, e.g. http://192.168.1.42:8765.",
+      );
+      return;
+    }
+    storeUrl(normalized);
+    setError(undefined);
+    props.onConnectPhone(normalized, transport);
+    props.onClose();
+  };
 
   return (
     <div
@@ -65,24 +80,15 @@ export function CameraDialog(props: CameraDialogProps) {
         <p class={styles.modalHint}>
           On the phone, open <strong>AR Golf Phone Cam</strong>, tap{" "}
           <strong>Start camera</strong>, and enter the URL it shows. Both
-          devices must be on the same Wi-Fi.
+          devices must be on the same Wi-Fi. WebRTC is fastest; if it stays on{" "}
+          <em>connecting</em>, use the JPEG fallback.
         </p>
 
         <form
           class={styles.modalForm}
           onSubmit={(event) => {
             event.preventDefault();
-            const normalized = normalizePhoneUrl(url());
-            if (normalized === undefined) {
-              setError(
-                "Enter the phone URL shown by the app, e.g. http://192.168.1.42:8765.",
-              );
-              return;
-            }
-            storeUrl(normalized);
-            setError(undefined);
-            props.onConnectPhone(normalized);
-            props.onClose();
+            connect("webrtc");
           }}
         >
           <label class={styles.modalLabel} for="phone-camera-url">
@@ -98,9 +104,18 @@ export function CameraDialog(props: CameraDialogProps) {
             spellcheck={false}
           />
           {error() !== undefined && <p class={styles.modalError}>{error()}</p>}
-          <button class={styles.modalPrimary} type="submit">
-            Connect phone
-          </button>
+          <div class={styles.modalConnectRow}>
+            <button class={styles.modalPrimary} type="submit">
+              Connect WebRTC
+            </button>
+            <button
+              class={styles.action}
+              type="button"
+              onClick={() => connect("jpeg")}
+            >
+              JPEG fallback
+            </button>
+          </div>
         </form>
 
         <div class={styles.modalStatus}>{hud().mirageMessage}</div>

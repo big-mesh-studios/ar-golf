@@ -77,8 +77,8 @@ ar-golf/
           camera.ts             # address/flight/orbit camera
           input.ts              # orbit drag, keyboard aim, club keys
         camera/
-          phone-address.ts      # phone URL parsing / normalisation
-          phone-camera.ts       # WebRTC offer/answer + native MediaStream
+          phone-address.ts      # phone URL + HTTP/WebSocket URL parsing
+          phone-camera.ts       # WebRTC + JPEG fallback -> MediaStream
         mirage/
           mirage-worker.ts      # Cactus WASM inference worker
           worker-pool.ts        # 4 warm workers + 8-frame batch scheduler
@@ -99,8 +99,10 @@ ar-golf/
           TrackerPip.tsx        # webcam + Mirage overlay
           Toast.tsx
           hud.module.css
-    phone-cam/                  # Android WebRTC camera spike (Gradle, not pnpm)
+    phone-cam/                  # Android WebRTC camera + JPEG fallback (Gradle)
       app/src/main/java/dev/argolf/phonecam/
+        PhoneCamController.kt
+        JpegStreamServer.kt
       app/src/main/AndroidManifest.xml
       README.md
   packages/
@@ -371,9 +373,14 @@ the same LAN:
 
 - The phone hosts a tiny HTTP signalling endpoint (`POST /offer`, non-trickle
   ICE) and answers with its camera track. No STUN/TURN is needed on a home LAN.
+- A second transport serves JPEG frames over WebSocket on port 8766, using the
+  same WebRTC camera track. The HUD **Camera** dialog exposes **Connect WebRTC**
+  and **JPEG fallback**; the fallback is for PCs/networks where the ICE handshake
+  stalls. It decodes frames into a hidden canvas and exposes a capture stream, so
+  the tracker sees a `MediaStream` either way.
 - The game's **Camera** dialog connects the phone and switches the tracker's
-  source. `apps/golf/src/camera/phone-camera.ts` creates a recvonly offer,
-  consumes the `ontrack` MediaStream, and feeds it through the same hidden
+  source. `apps/golf/src/camera/phone-camera.ts` creates a recvonly offer (or the
+  JPEG socket), consumes the stream, and feeds it through the same hidden
   `<video>`, capture canvas, blob trigger and Mirage pool as a local webcam.
 - The local webcam remains available from the same dialog.
 - 640×480 at 30 fps; VP8/H.264 is negotiated by WebRTC.

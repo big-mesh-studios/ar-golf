@@ -62,5 +62,8 @@ dependencies {
   // Tiny HTTP server for the one-shot SDP offer/answer exchange.
   implementation("org.nanohttpd:nanohttpd:2.3.1")
 
+  // JPEG fallback stream for PCs where WebRTC ICE cannot complete.
+  implementation("org.java-websocket:Java-WebSocket:1.6.0")
+
   debugImplementation("androidx.compose.ui:ui-tooling")
 }

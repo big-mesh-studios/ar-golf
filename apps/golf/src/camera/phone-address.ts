@@ -40,3 +40,15 @@ export const normalizePhoneUrl = (input: string): string | undefined => {
 
 /** The phone app's one-shot SDP offer endpoint. */
 export const phoneOfferUrl = (baseUrl: string): string => `${baseUrl}/offer`;
+
+/** The phone app's JPEG fallback, one port above the HTTP signalling port. */
+export const phoneWebSocketUrl = (baseUrl: string): string => {
+  const url = new URL(baseUrl);
+  const port = Number(url.port || (url.protocol === "https:" ? 443 : 80));
+  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+  url.port = String(port + 1);
+  url.pathname = "/camera";
+  url.search = "";
+  url.hash = "";
+  return url.toString();
+};

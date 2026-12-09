@@ -2,7 +2,14 @@ package dev.argolf.phonecam
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.ImageFormat
+import android.graphics.Matrix
+import android.graphics.Rect
+import android.graphics.YuvImage
 import android.os.PowerManager
+import android.os.SystemClock
 import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -26,16 +33,22 @@ import org.webrtc.SessionDescription
 import org.webrtc.SurfaceTextureHelper
 import org.webrtc.SurfaceViewRenderer
 import org.webrtc.VideoCapturer
+import org.webrtc.VideoFrame
+import org.webrtc.VideoSink
 import org.webrtc.VideoSource
 import org.webrtc.VideoTrack
+import java.io.ByteArrayOutputStream
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 data class PhoneCamState(
   val running: Boolean = false,
   val status: String = "Idle",
   val url: String? = null,
   val helper: String? = null,
+  val jpegUrl: String? = null,
 )
 
 /**
@@ -51,9 +64,13 @@ class PhoneCamController(private val context: Context) {
   companion object {
     private const val TAG = "PhoneCam"
     private const val PORT = 8765
+    private const val JPEG_PORT = 8766
     private const val VIDEO_WIDTH = 640
     private const val VIDEO_HEIGHT = 480
     private const val VIDEO_FPS = 30
+    private const val JPEG_FPS = 12
+    private const val JPEG_QUALITY = 65
+    private const val JPEG_INTERVAL_MS = 1000L / JPEG_FPS
     private const val SOCKET_READ_TIMEOUT_MS = 5000
 
     @Volatile private var webrtcInitialized = false
@@ -73,6 +90,11 @@ class PhoneCamController(private val context: Context) {
   @Volatile private var videoTrack: VideoTrack? = null
   private var peerConnection: PeerConnection? = null
   private var server: SignalServer? = null
+  private var jpegServer: JpegStreamServer? = null
+  private var jpegSink: VideoSink? = null
+  private val jpegExecutor = Executors.newSingleThreadExecutor()
+  private val jpegEncoding = AtomicBoolean(false)
+  private var lastJpegAt = 0L
   private var wakeLock: PowerManager.WakeLock? = null
 
   @Volatile private var started = false
@@ -112,18 +134,25 @@ class PhoneCamController(private val context: Context) {
       val newServer = SignalServer(PORT) { offer -> handleOffer(offer) }
       newServer.start(SOCKET_READ_TIMEOUT_MS, false)
       server = newServer
+      startJpegServer()
 
       val address = NetworkAddress.bestIpv4()
       val url = address?.let { "http://$it:$PORT" }
+      val jpegUrl = if (jpegServer != null) {
+        address?.let { "ws://$it:$JPEG_PORT/camera" }
+      } else {
+        null
+      }
       update(
         running = true,
         status = if (url != null) "Waiting for the PC" else "No Wi-Fi address found",
         url = url,
         helper = if (url != null) {
-          "Open the PC test page and enter this URL"
+          "In the game: Camera → Connect phone"
         } else {
           "Connect the phone to Wi-Fi or a hotspot"
         },
+        jpegUrl = jpegUrl,
       )
     } catch (error: Throwable) {
       Log.e(TAG, "start failed", error)
@@ -138,10 +167,17 @@ class PhoneCamController(private val context: Context) {
   }
 
   fun stop() {
-    val wasActive = started || server != null || peerConnection != null
+    val wasActive =
+      started || server != null || jpegServer != null || peerConnection != null
     if (!wasActive) {
       releaseWakeLock()
-      update(running = false, status = "Idle", url = null, helper = null)
+      update(
+        running = false,
+        status = "Idle",
+        url = null,
+        helper = null,
+        jpegUrl = null,
+      )
       return
     }
 
@@ -151,8 +187,15 @@ class PhoneCamController(private val context: Context) {
       stopCamera()
     }
     stopServer()
+    stopJpegServer()
     releaseWakeLock()
-    update(running = false, status = "Stopped", url = null, helper = null)
+    update(
+      running = false,
+      status = "Stopped",
+      url = null,
+      helper = null,
+      jpegUrl = null,
+    )
   }
 
   fun flipCamera() {
@@ -171,14 +214,21 @@ class PhoneCamController(private val context: Context) {
   }
 
   fun refreshAddress() {
-    val url = NetworkAddress.bestIpv4()?.let { "http://$it:$PORT" }
+    val address = NetworkAddress.bestIpv4()
+    val url = address?.let { "http://$it:$PORT" }
+    val jpegUrl = if (jpegServer != null) {
+      address?.let { "ws://$it:$JPEG_PORT/camera" }
+    } else {
+      null
+    }
     update(
       url = url,
       helper = if (url != null) {
-        "Open the PC test page and enter this URL"
+        "In the game: Camera → Connect phone"
       } else {
         "No Wi-Fi address found"
       },
+      jpegUrl = jpegUrl,
     )
   }
 
@@ -195,6 +245,7 @@ class PhoneCamController(private val context: Context) {
     if (released) return
     released = true
     stop()
+    jpegExecutor.shutdownNow()
     renderer?.release()
     renderer = null
     factory?.dispose()
@@ -359,6 +410,13 @@ class PhoneCamController(private val context: Context) {
       val createdTrack = pcFactory.createVideoTrack("phone-camera", createdSource)
       track = createdTrack
       renderer?.let { createdTrack.addSink(it) }
+      val sink = object : VideoSink {
+        override fun onFrame(frame: VideoFrame) {
+          maybeEncodeJpeg(frame)
+        }
+      }
+      createdTrack.addSink(sink)
+      jpegSink = sink
       opened.startCapture(VIDEO_WIDTH, VIDEO_HEIGHT, VIDEO_FPS)
 
       capturer = opened
@@ -367,6 +425,7 @@ class PhoneCamController(private val context: Context) {
       videoTrack = createdTrack
       Log.i(TAG, "camera started: $deviceName")
     } catch (error: Throwable) {
+      jpegSink = null
       try {
         opened.stopCapture()
       } catch (_: Throwable) {
@@ -420,8 +479,10 @@ class PhoneCamController(private val context: Context) {
     capturer = null
 
     videoTrack?.let { track ->
+      jpegSink?.let { track.removeSink(it) }
       renderer?.let { track.removeSink(it) }
     }
+    jpegSink = null
     videoTrack?.dispose()
     videoTrack = null
     videoSource?.dispose()
@@ -507,6 +568,144 @@ class PhoneCamController(private val context: Context) {
     server = null
   }
 
+  private fun startJpegServer() {
+    try {
+      val jpeg = JpegStreamServer(JPEG_PORT) { count ->
+        if (started) {
+          if (count > 0) {
+            update(status = "PC connected via JPEG fallback")
+          } else if (peerConnection == null) {
+            update(status = "Waiting for the PC")
+          }
+        }
+      }
+      jpeg.start()
+      jpegServer = jpeg
+      Log.i(TAG, "JPEG fallback listening on :$JPEG_PORT")
+    } catch (error: Throwable) {
+      Log.e(TAG, "JPEG fallback server failed to start", error)
+      jpegServer = null
+    }
+  }
+
+  private fun stopJpegServer() {
+    val jpeg = jpegServer
+    jpegServer = null
+    if (jpeg != null) {
+      try {
+        jpeg.stop(1000)
+      } catch (_: Throwable) {
+      }
+    }
+  }
+
+  private fun maybeEncodeJpeg(frame: VideoFrame) {
+    val jpeg = jpegServer
+    if (jpeg == null || !jpeg.hasClients) {
+      frame.release()
+      return
+    }
+
+    val now = SystemClock.elapsedRealtime()
+    if (
+      now - lastJpegAt < JPEG_INTERVAL_MS ||
+      !jpegEncoding.compareAndSet(false, true)
+    ) {
+      frame.release()
+      return
+    }
+    lastJpegAt = now
+
+    frame.retain()
+    try {
+      jpegExecutor.execute {
+        try {
+          val bytes = encodeJpeg(frame)
+          if (bytes != null) jpeg.broadcastJpeg(bytes)
+        } catch (error: Throwable) {
+          Log.e(TAG, "JPEG encode failed", error)
+        } finally {
+          frame.release()
+          jpegEncoding.set(false)
+        }
+      }
+    } catch (error: Throwable) {
+      frame.release()
+      jpegEncoding.set(false)
+      Log.e(TAG, "JPEG executor rejected a frame", error)
+    } finally {
+      // Release the sink's original reference; the retained one is released
+      // either by the executor or by the catch above.
+      frame.release()
+    }
+  }
+
+  private fun encodeJpeg(frame: VideoFrame): ByteArray? {
+    val i420 = frame.buffer.toI420()
+    try {
+      val width = i420.width
+      val height = i420.height
+      val nv21 = i420ToNv21(i420, width, height)
+      val yuv = YuvImage(nv21, ImageFormat.NV21, width, height, null)
+      val out = ByteArrayOutputStream()
+      if (!yuv.compressToJpeg(Rect(0, 0, width, height), JPEG_QUALITY, out)) {
+        return null
+      }
+
+      val jpeg = out.toByteArray()
+      val rotation = frame.rotation
+      if (rotation == 0) return jpeg
+
+      val bitmap = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size) ?: return jpeg
+      val matrix = Matrix().apply { postRotate(rotation.toFloat()) }
+      val rotated = Bitmap.createBitmap(
+        bitmap,
+        0,
+        0,
+        bitmap.width,
+        bitmap.height,
+        matrix,
+        true,
+      )
+      val rotatedOut = ByteArrayOutputStream()
+      rotated.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, rotatedOut)
+      bitmap.recycle()
+      if (rotated !== bitmap) rotated.recycle()
+      return rotatedOut.toByteArray()
+    } finally {
+      i420.release()
+    }
+  }
+
+  private fun i420ToNv21(
+    buffer: VideoFrame.I420Buffer,
+    width: Int,
+    height: Int,
+  ): ByteArray {
+    val ySize = width * height
+    val chromaSize = (width / 2) * (height / 2)
+    val nv21 = ByteArray(ySize + chromaSize * 2)
+
+    val y = buffer.dataY
+    var offset = 0
+    for (row in 0 until height) {
+      y.position(row * buffer.strideY)
+      y.get(nv21, offset, width)
+      offset += width
+    }
+
+    val u = buffer.dataU
+    val v = buffer.dataV
+    offset = ySize
+    for (row in 0 until height / 2) {
+      for (col in 0 until width / 2) {
+        nv21[offset++] = v.get(row * buffer.strideV + col)
+        nv21[offset++] = u.get(row * buffer.strideU + col)
+      }
+    }
+    return nv21
+  }
+
   @SuppressLint("WakelockTimeout")
   private fun acquireWakeLock() {
     if (wakeLock?.isHeld == true) return
@@ -531,8 +730,9 @@ class PhoneCamController(private val context: Context) {
     status: String = _state.value.status,
     url: String? = _state.value.url,
     helper: String? = _state.value.helper,
+    jpegUrl: String? = _state.value.jpegUrl,
   ) {
-    _state.value = PhoneCamState(running, status, url, helper)
+    _state.value = PhoneCamState(running, status, url, helper, jpegUrl)
   }
 
   private open class SdpObserverAdapter : SdpObserver {

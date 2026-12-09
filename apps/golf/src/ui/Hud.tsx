@@ -7,6 +7,7 @@ import { Scorecard } from "./Scorecard";
 import { TrackerPip } from "./TrackerPip";
 import { Toast } from "./Toast";
 import type { MirageTracker } from "../mirage/tracker";
+import type { PhoneTransport } from "../camera/phone-camera";
 import styles from "./hud.module.css";
 
 export interface HudProps {
@@ -14,7 +15,7 @@ export interface HudProps {
   readonly onClub: (club: ClubId) => void;
   readonly onAim: (direction: number) => void;
   readonly onSwing: () => void;
-  readonly onConnectPhone: (url: string) => void;
+  readonly onConnectPhone: (url: string, transport: PhoneTransport) => void;
   readonly onLocalCamera: () => void;
   readonly onSimulated: () => void;
 }

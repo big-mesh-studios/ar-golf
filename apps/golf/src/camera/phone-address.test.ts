@@ -1,6 +1,10 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { normalizePhoneUrl, phoneOfferUrl } from "./phone-address";
+import {
+  normalizePhoneUrl,
+  phoneOfferUrl,
+  phoneWebSocketUrl,
+} from "./phone-address";
 
 describe("normalizePhoneUrl", () => {
   it("adds the default scheme and port to a bare IP", () => {
@@ -39,6 +43,15 @@ describe("normalizePhoneUrl", () => {
   it("builds the offer endpoint", () => {
     expect(phoneOfferUrl("http://192.168.1.42:8765")).toBe(
       "http://192.168.1.42:8765/offer",
+    );
+  });
+
+  it("builds the JPEG fallback WebSocket URL on the next port", () => {
+    expect(phoneWebSocketUrl("http://192.168.1.42:8765")).toBe(
+      "ws://192.168.1.42:8766/camera",
+    );
+    expect(phoneWebSocketUrl("https://phone.local")).toBe(
+      "wss://phone.local:444/camera",
     );
   });
 });

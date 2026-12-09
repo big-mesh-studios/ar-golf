@@ -210,6 +210,14 @@ private fun ControlsPane(
         state.helper?.let { helper ->
           Text(helper, color = Color(0xFFB7D8EF), fontSize = 11.sp)
         }
+        state.jpegUrl?.let { jpeg ->
+          Text(
+            "JPEG fallback: $jpeg",
+            color = Color(0xFF93C5FD),
+            fontFamily = FontFamily.Monospace,
+            fontSize = 11.sp,
+          )
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
           TextButton(onClick = controller::refreshAddress) { Text("Refresh IP") }
           if (url != null) {
