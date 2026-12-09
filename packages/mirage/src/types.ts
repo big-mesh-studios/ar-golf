@@ -39,8 +39,12 @@ export interface HandSample {
 
 export type MirageStatus = "off" | "loading" | "ready" | "simulated" | "error";
 
+/** Where the tracker's video is coming from. */
+export type CameraSource = "none" | "local" | "phone" | "simulated";
+
 export interface TrackerStats {
   readonly status: MirageStatus;
+  readonly source: CameraSource;
   /** Effective detection rate, frames per second. */
   readonly rate: number;
   readonly latencyMs: number;

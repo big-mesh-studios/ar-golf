@@ -1,7 +1,8 @@
-import { For, Show } from "solid-js";
+import { createSignal, For, Show } from "solid-js";
 import { CLUBS, type ClubId } from "@ar-golf/engine";
-import type { MirageStatus } from "@ar-golf/mirage";
+import type { CameraSource, MirageStatus } from "@ar-golf/mirage";
 import { hud } from "./state";
+import { CameraDialog } from "./CameraDialog";
 import { Scorecard } from "./Scorecard";
 import { TrackerPip } from "./TrackerPip";
 import { Toast } from "./Toast";
@@ -13,7 +14,8 @@ export interface HudProps {
   readonly onClub: (club: ClubId) => void;
   readonly onAim: (direction: number) => void;
   readonly onSwing: () => void;
-  readonly onEnableMirage: () => void;
+  readonly onConnectPhone: (url: string) => void;
+  readonly onLocalCamera: () => void;
   readonly onSimulated: () => void;
 }
 
@@ -23,6 +25,13 @@ const STATUS_LABEL: Record<MirageStatus, string> = {
   ready: "mirage",
   simulated: "simulated",
   error: "error",
+};
+
+const statusLabel = (status: MirageStatus, source: CameraSource): string => {
+  if (status !== "ready") return STATUS_LABEL[status];
+  if (source === "phone") return "phone cam";
+  if (source === "local") return "webcam";
+  return "mirage";
 };
 
 const statusClass = (status: MirageStatus): string => {
@@ -44,6 +53,8 @@ const percent = (value: number): string => `${Math.round(value * 100)}%`;
 
 /** The whole in-game overlay: top bar, launch monitor, scorecard, controls. */
 export function Hud(props: HudProps) {
+  const [cameraOpen, setCameraOpen] = createSignal(false);
+
   return (
     <>
       <header class={styles.topbar}>
@@ -88,7 +99,7 @@ export function Hud(props: HudProps) {
         <div class={styles.monitorHead}>
           <span class={styles.monitorTitle}>Launch monitor</span>
           <span class={[styles.statusChip, statusClass(hud().mirageStatus)]}>
-            {STATUS_LABEL[hud().mirageStatus]}
+            {statusLabel(hud().mirageStatus, hud().mirageSource)}
           </span>
         </div>
 
@@ -179,14 +190,8 @@ export function Hud(props: HudProps) {
             Aim ▶
           </button>
           <span class={styles.divider} />
-          <button
-            class={styles.action}
-            onClick={props.onEnableMirage}
-            disabled={
-              hud().mirageStatus === "ready" || hud().mirageStatus === "loading"
-            }
-          >
-            Enable Mirage
+          <button class={styles.action} onClick={() => setCameraOpen(true)}>
+            Camera
           </button>
           <button class={styles.action} onClick={props.onSimulated}>
             Simulated
@@ -195,6 +200,15 @@ export function Hud(props: HudProps) {
       </footer>
 
       <Toast />
+
+      <Show when={cameraOpen()}>
+        <CameraDialog
+          onClose={() => setCameraOpen(false)}
+          onConnectPhone={props.onConnectPhone}
+          onLocalCamera={props.onLocalCamera}
+          onSimulated={props.onSimulated}
+        />
+      </Show>
 
       <Show when={hud().final}>
         <div class={styles.finalBackdrop}>

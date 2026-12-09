@@ -24,6 +24,11 @@ const STATUS_LABEL: Record<MirageStatus, string> = {
 export function TrackerPip(props: TrackerPipProps) {
   let canvas: HTMLCanvasElement | undefined;
 
+  const sourceLabel = (): string =>
+    props.status === "ready"
+      ? (props.tracker?.sourceLabel ?? "mirage live")
+      : STATUS_LABEL[props.status];
+
   onSettled(() => {
     let frameHandle = 0;
 
@@ -43,7 +48,7 @@ export function TrackerPip(props: TrackerPipProps) {
     <div class={styles.pip}>
       <canvas ref={(element) => (canvas = element)} width={360} height={270} />
       <div class={styles.pipCaption}>
-        {STATUS_LABEL[props.status]}
+        {sourceLabel()}
         {props.tracker?.latest?.hand === undefined
           ? ""
           : ` · ${describeSample(props.tracker.latest.hand)}`}

@@ -51,18 +51,14 @@ gated to `main`; pushes or manual runs on a `wip` branch are skipped.
 3. Tap **Start camera** and grant the camera permission.
 4. Note the URL, for example `http://192.168.1.42:8765`. The app also has a copy
    button.
-5. On the PC:
+5. In the game on the PC, click **Camera → Connect phone**, enter the URL, and
+   press **Connect**. The game's tracker uses the phone feed directly.
 
-   ```bash
-   pnpm webrtc:page
-   ```
+For transport diagnostics without the game, run `pnpm webrtc:page`, open
+`http://127.0.0.1:9444/pc`, enter the phone URL, and press **Connect**.
 
-   Open `http://127.0.0.1:9444/pc`, enter the phone URL, and press **Connect**.
-
-6. The app status changes to **PC connected**, and the PC page shows the phone
-   camera with connection and media statistics.
-
-The automated headless harness is separate:
+The app status changes to **PC connected** when either the game or the test page
+connects. The automated headless harness is separate:
 
 ```bash
 pnpm webrtc:spike
@@ -109,10 +105,14 @@ resolution, FPS, candidate types, and skin-detector hits are still measured.
 
 ## Next after the spike
 
-Once the real phone connects:
+The WebRTC source is now integrated into the game as
+`apps/golf/src/camera/phone-camera.ts` and the HUD **Camera** dialog. The phone
+stream feeds the same tracker, blob trigger and Mirage pool as a local webcam.
+
+Remaining hardening:
 
 1. Add the foreground service and screen-off behavior.
 2. Add a pairing token and a configurable port.
 3. Add automatic reconnection and a discoverable URL/QR code.
-4. Integrate the WebRTC source into the game's `MirageTracker` as a native
-   `MediaStream`.
+4. Add HTTPS/`wss` support if the phone camera should work from the hosted
+   HTTPS game; browsers block `http://` signalling from an HTTPS page.

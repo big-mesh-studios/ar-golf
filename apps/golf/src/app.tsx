@@ -70,10 +70,12 @@ export default function App() {
         if (disposed) return;
         updateHud({
           mirageStatus: stats.status,
+          mirageSource: stats.source,
           mirageRate: stats.rate,
           mirageLatency: stats.latencyMs,
           mirageMessage:
-            stats.message ?? "Enable the camera, or use the auto-demo swing.",
+            stats.message ??
+            "Connect your phone camera, or use the auto-demo swing.",
         });
       },
       onSample: () => {
@@ -200,7 +202,8 @@ export default function App() {
           onClub={(club) => world?.setClub(club)}
           onAim={(direction) => world?.nudgeAim(direction)}
           onSwing={autoSwing}
-          onEnableMirage={() => void tracker?.enable()}
+          onConnectPhone={(url) => void tracker?.enablePhone(url)}
+          onLocalCamera={() => void tracker?.enable()}
           onSimulated={() => tracker?.useSimulated()}
         />
       </Show>

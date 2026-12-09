@@ -76,6 +76,9 @@ ar-golf/
           course-view.ts        # terrain meshes, LOD selection, water, trees
           camera.ts             # address/flight/orbit camera
           input.ts              # orbit drag, keyboard aim, club keys
+        camera/
+          phone-address.ts      # phone URL parsing / normalisation
+          phone-camera.ts       # WebRTC offer/answer + native MediaStream
         mirage/
           mirage-worker.ts      # Cactus WASM inference worker
           worker-pool.ts        # 4 warm workers + 8-frame batch scheduler
@@ -90,6 +93,7 @@ ar-golf/
         ui/
           state.ts              # Solid signals shared by HUD and world
           Hud.tsx               # top bar, launch monitor, controls
+          CameraDialog.tsx      # phone / local webcam source picker
           Scorecard.tsx
           LoadingScreen.tsx
           TrackerPip.tsx        # webcam + Mirage overlay
@@ -341,8 +345,10 @@ worker → main: { type: "error", id, message }
 
 ### Webcam capture and the swing trigger
 
-- Started only by an explicit “Enable Mirage” button (`getUserMedia`).
-- A hidden `<video>` plays the front camera.
+- Started from the HUD **Camera** dialog: connect the Android phone, or use this
+  PC's webcam. The game starts in simulated mode until a source is chosen.
+- A hidden `<video>` plays the chosen source. For a phone source, the video's
+  `srcObject` is the WebRTC `MediaStream` from `ontrack`.
 - Every ~100 ms, draw the video into a 256×192 offscreen canvas and read RGBA.
 - A skin-colour blob detector (`packages/mirage/src/blob.ts`) runs on every
   frame. It is the 10 Hz signal: when the blob sweeps right through the impact
@@ -358,19 +364,21 @@ worker → main: { type: "error", id, message }
 - If the model assets are missing or loading fails, the HUD reports **Simulated
   tracker** and the game stays fully playable with the auto-swing.
 
-### Phone camera transport (spike)
+### Phone camera transport
 
-Many PCs have no webcam. `apps/phone-cam` is a minimal Android app that turns a
-phone into a WebRTC camera on the same LAN:
+Many PCs have no webcam. `apps/phone-cam` turns a phone into a WebRTC camera on
+the same LAN:
 
 - The phone hosts a tiny HTTP signalling endpoint (`POST /offer`, non-trickle
   ICE) and answers with its camera track. No STUN/TURN is needed on a home LAN.
-- The PC creates a recvonly offer and consumes the `ontrack` MediaStream
-  directly. The existing tracker can use it through the same hidden `<video>`
-  as a local camera.
+- The game's **Camera** dialog connects the phone and switches the tracker's
+  source. `apps/golf/src/camera/phone-camera.ts` creates a recvonly offer,
+  consumes the `ontrack` MediaStream, and feeds it through the same hidden
+  `<video>`, capture canvas, blob trigger and Mirage pool as a local webcam.
+- The local webcam remains available from the same dialog.
 - 640×480 at 30 fps; VP8/H.264 is negotiated by WebRTC.
-- The spike is foreground-only. The full app will add a foreground service,
-  pairing token, and reconnection.
+- The phone app is foreground-only. Remaining hardening: a foreground service,
+  pairing token, reconnection, and HTTPS/`wss` for the hosted HTTPS game.
 - `tools/webrtc-spike` is the browser-to-browser harness that validated the
   signalling, mDNS/ICE behaviour and end-to-end latency before the Android side.
 

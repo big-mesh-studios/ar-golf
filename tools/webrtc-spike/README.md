@@ -38,7 +38,8 @@ result for each variant.
 ## Test the Android spike
 
 Build and install `apps/phone-cam` (see its README), start its camera, and note
-the `http://<phone-ip>:8765` URL it displays. Then on the PC:
+the `http://<phone-ip>:8765` URL it displays. The game connects directly through
+**Camera → Connect phone**. For transport diagnostics, run:
 
 ```bash
 pnpm webrtc:page
@@ -50,8 +51,15 @@ many frames the skin detector matched. The barcode latency fields will be empty
 for a real camera (only the synthetic phone page draws the barcode); the
 connection and media stats are the useful part.
 
-The phone app must be built separately; this repo cannot build it in the Termux
-environment. See [`../../apps/phone-cam/README.md`](../../apps/phone-cam/README.md).
+The APK can be built in Android Studio or with the GitHub Actions APK workflow.
+See [`../../apps/phone-cam/README.md`](../../apps/phone-cam/README.md).
+
+## On-device result
+
+The Android APK was installed on a phone and connected successfully to the PC
+test page over the LAN (December 2026). This validated the Android camera
+capturer, HTTP signalling/CORS, mDNS/ICE resolution, and media flow. The game
+now uses the same `connectPhoneCamera` source behind its Camera dialog.
 
 ## Variants
 
@@ -93,14 +101,12 @@ H.264 hardware encoding and congestion control are exactly what WebRTC is for.
 
 ## What this does not prove
 
-- **Android WebRTC.** The phone side is a browser page here. The Android WebRTC
-  SDK's camera capturer and, especially, its mDNS `.local` resolution still need
-  an on-device test. That is the next spike: a minimal Android app with
-  `io.github.webrtc-sdk:android`, a Camera2 capturer, and a `POST /offer`
-  endpoint, connected to the PC page in this directory.
-- Real camera bandwidth and thermal behaviour.
+- Long real-camera sessions: bandwidth and thermal behaviour. The synthetic
+  scene is very easy to encode; the on-device test proved connectivity, not
+  sustained camera load.
 - Wi-Fi routers with client isolation or blocked UDP.
 
-If Android cannot resolve the PC's mDNS candidates, the raw-IP variant confirms
-that the rest of the stack is fine; the workaround would be a TURN relay or a
-candidate policy change, not a different signalling design.
+On the tested LAN, Android resolved the PC's mDNS candidates. The raw-IP
+variant remains a fallback for networks where mDNS is blocked; a TURN relay or a
+candidate policy change would be the workaround, not a different signalling
+design.

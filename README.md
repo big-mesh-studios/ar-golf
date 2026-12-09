@@ -18,35 +18,48 @@ pnpm install
 pnpm dev
 ```
 
-The game starts with a simulated swing tracker. To use the real Mirage model:
+The game starts with a simulated swing tracker. Real swing tracking uses the
+Cactus Mirage model:
 
 ```bash
 pnpm mirage:assets
 ```
 
-then open the game, press **Enable Mirage**, and allow camera access.
+Then open the game, press **Camera**, and choose **Connect phone** or **Use this
+PC's webcam**.
 
 Swing analysis is deliberately not real time. A cheap skin-blob trigger freezes
 the last ~0.8 s of frames when you swing, and four Mirage workers decode the
 batch, so the shot usually appears a few seconds after your swing. The HUD shows
 the analysis progress; the **Swing** button always works as a fallback.
 
-## Phone camera (Android)
+## Phone camera
 
-For PCs without a webcam, `apps/phone-cam` is a WebRTC spike that streams an
-Android phone's camera to the PC over the local network. It is a separate Gradle
-project, not a pnpm package.
+For PCs without a webcam, `apps/phone-cam` is a WebRTC camera app for Android.
+It is a separate Gradle project, not a pnpm package.
 
-Build it in Android Studio or with `./gradlew assembleDebug`; see
+Build it in Android Studio, with `./gradlew assembleDebug`, or through the
+GitHub Actions APK workflow. See
 [`apps/phone-cam/README.md`](./apps/phone-cam/README.md) for setup and
-troubleshooting. Then host the PC test page:
+troubleshooting.
 
-```bash
-pnpm webrtc:page
-```
+To play:
 
-Open `http://127.0.0.1:9444/pc` and enter the `http://<phone-ip>:8765` URL shown
-by the app.
+1. Open **AR Golf Phone Cam** on the phone, tap **Start camera**, and note the
+   `http://<phone-ip>:8765` URL.
+2. In the game, click **Camera → Connect phone** and enter that URL.
+3. Keep both devices on the same Wi-Fi or hotspot.
+
+The PC gets a native WebRTC `MediaStream`; no PC webcam is needed. The game's
+tracker, blob trigger and Mirage pool work exactly as they do with a local
+webcam.
+
+For transport diagnostics only, `pnpm webrtc:page` hosts the standalone test page
+at `http://127.0.0.1:9444/pc`.
+
+> The phone uses HTTP signalling. Browsers block an `http://` phone URL from an
+> HTTPS game page (mixed content), so use the local `http://` dev server for the
+> phone camera. The HTTPS GitHub Pages build can still use a local PC webcam.
 
 ## Deploy
 

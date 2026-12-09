@@ -20,6 +20,7 @@ import {
   readObjects,
   simulatedIdleSample,
   SwingTrigger,
+  type CameraSource,
   type HandSample,
   type MirageDetection,
   type MirageObject,
@@ -27,6 +28,11 @@ import {
   type SkinBlob,
   type TrackerStats,
 } from "@ar-golf/mirage";
+import {
+  connectPhoneCamera,
+  PhoneCameraError,
+  type PhoneCameraConnection,
+} from "../camera/phone-camera";
 import { SwingInput } from "./swing-input";
 import { MiragePool, type PoolFrame, type PoolResult } from "./worker-pool";
 
@@ -78,17 +84,22 @@ interface CapturedFrame {
 const messageFor = (status: MirageStatus): string => {
   switch (status) {
     case "loading":
-      return "Loading the Cactus Mirage engine…";
+      return "Loading the Mirage engine…";
     case "ready":
-      return "Mirage is watching. Swing analysis lags a few seconds.";
+      return "Camera connected. Swing analysis lags a few seconds.";
     case "simulated":
-      return "Simulated tracker — Auto-demo still works.";
+      return "Simulated tracker — connect your phone camera when ready.";
     case "error":
       return "Mirage could not start. The simulated swing is ready.";
     default:
-      return "Enable the camera, or use the auto-demo swing.";
+      return "Connect your phone camera, or use the auto-demo swing.";
   }
 };
+
+const readyMessageFor = (source: CameraSource): string =>
+  source === "phone"
+    ? "Phone camera connected. Swing analysis lags a few seconds."
+    : "This PC's webcam is connected. Swing analysis lags a few seconds.";
 
 export class MirageTracker {
   readonly input: SwingInput;
@@ -99,6 +110,9 @@ export class MirageTracker {
   private message = messageFor("off");
 
   private pool: MiragePool | undefined;
+  private phone: PhoneCameraConnection | undefined;
+  private sourceKind: CameraSource = "none";
+  private sourceToken = 0;
   private video: HTMLVideoElement | undefined;
   private stream: MediaStream | undefined;
   private capture: HTMLCanvasElement | undefined;
@@ -149,33 +163,45 @@ export class MirageTracker {
   get stats(): TrackerStats {
     return {
       status: this.mode,
+      source: this.sourceKind,
       rate: Math.round(this.rate * 10) / 10,
       latencyMs: Math.round(this.latency),
       message: this.message,
     };
   }
 
+  get sourceLabel(): string {
+    switch (this.sourceKind) {
+      case "phone":
+        return "phone cam";
+      case "local":
+        return "this PC's webcam";
+      case "simulated":
+        return "simulated";
+      default:
+        return "camera off";
+    }
+  }
+
   get videoElement(): HTMLVideoElement | undefined {
     return this.video;
   }
 
-  /** Enables the camera and starts the worker pool. */
+  /** Connects to this PC's webcam and starts the worker pool. */
   async enable(): Promise<MirageStatus> {
-    if (this.mode === "ready" || this.mode === "loading") {
-      return this.mode;
-    }
-
     this.stopSimulatedIdle();
-    this.stopCamera();
-    this.startedAt = performance.now();
-    this.setStatus("loading", messageFor("loading"));
+    this.stopSource();
+    const token = this.sourceToken;
+    this.sourceKind = "local";
+    this.setStatus("loading", "Requesting this PC's webcam…");
 
     if (
       typeof navigator === "undefined" ||
       navigator.mediaDevices?.getUserMedia === undefined
     ) {
-      this.setStatus("simulated", "No camera available — simulated tracker.");
-      this.startSimulatedIdle();
+      this.failToSimulated(
+        "No webcam available on this PC. Connect your phone camera instead.",
+      );
       return this.mode;
     }
 
@@ -188,28 +214,76 @@ export class MirageTracker {
           height: { ideal: 480 },
         },
       });
+      if (token !== this.sourceToken) {
+        for (const track of stream.getTracks()) track.stop();
+        return this.mode;
+      }
       this.stream = stream;
       this.video = this.createVideo(stream);
       await this.video.play().catch(() => undefined);
     } catch (error) {
-      this.setStatus(
-        "simulated",
-        `Camera unavailable: ${
+      if (token !== this.sourceToken) return this.mode;
+      this.failToSimulated(
+        `Webcam unavailable: ${
           error instanceof Error ? error.message : String(error)
-        }`,
+        }. Connect your phone camera instead.`,
       );
-      this.startSimulatedIdle();
       return this.mode;
     }
 
-    this.startPool();
-    return this.mode;
+    return this.startForVideo(token);
   }
 
-  /** Releases the camera and pool and shows a synthetic hand. */
+  /**
+   * Connects to the Android phone camera at `baseUrl` (for example
+   * `http://192.168.1.42:8765`) and starts the same worker pool.
+   */
+  async enablePhone(baseUrl: string): Promise<MirageStatus> {
+    this.stopSimulatedIdle();
+    this.stopSource();
+    const token = this.sourceToken;
+    this.sourceKind = "phone";
+    this.setStatus("loading", "Connecting to the phone camera…");
+
+    let connection: PhoneCameraConnection;
+    try {
+      connection = await connectPhoneCamera(baseUrl);
+    } catch (error) {
+      if (token !== this.sourceToken) return this.mode;
+      this.failToSimulated(
+        error instanceof PhoneCameraError
+          ? error.message
+          : `Could not connect to the phone camera: ${
+              error instanceof Error ? error.message : String(error)
+            }`,
+      );
+      return this.mode;
+    }
+
+    if (token !== this.sourceToken) {
+      connection.close();
+      return this.mode;
+    }
+
+    this.phone = connection;
+    connection.onStateChange = (state) => this.handlePhoneState(state);
+    this.stream = connection.stream;
+    this.video = this.createVideo(connection.stream);
+    await this.video.play().catch(() => undefined);
+
+    if (token !== this.sourceToken) {
+      this.stopSource();
+      return this.mode;
+    }
+
+    return this.startForVideo(token);
+  }
+
+  /** Releases the current source and shows a synthetic hand. */
   useSimulated(): void {
-    this.stopPool();
-    this.stopCamera();
+    this.stopSource();
+    this.stopSimulatedIdle();
+    this.sourceKind = "simulated";
     this.setStatus("simulated", messageFor("simulated"));
     this.startSimulatedIdle();
   }
@@ -241,8 +315,7 @@ export class MirageTracker {
   }
 
   dispose(): void {
-    this.stopPool();
-    this.stopCamera();
+    this.stopSource();
     this.stopSimulatedIdle();
   }
 
@@ -272,17 +345,10 @@ export class MirageTracker {
     return video;
   }
 
-  private startPool(): void {
-    this.stopPool();
+  private startForVideo(token: number): Promise<MirageStatus> {
+    this.createCaptureCanvas();
     const size = POOL_SIZE;
     const base = document.baseURI;
-
-    this.capture = document.createElement("canvas");
-    this.capture.width = CAPTURE_WIDTH;
-    this.capture.height = CAPTURE_HEIGHT;
-    this.context = this.capture.getContext("2d", {
-      willReadFrequently: true,
-    });
 
     const pool = new MiragePool(
       size,
@@ -299,24 +365,39 @@ export class MirageTracker {
       },
     );
     this.pool = pool;
+    this.setStatus("loading", messageFor("loading"));
 
-    void pool
+    return pool
       .start()
       .then(() => {
-        if (this.pool !== pool) return;
+        if (this.pool !== pool || token !== this.sourceToken) {
+          return this.mode;
+        }
         this.failures = 0;
         this.startedAt = performance.now();
-        this.setStatus("ready", messageFor("ready"));
+        this.setStatus("ready", readyMessageFor(this.sourceKind));
         this.startSamplingLoop();
+        return this.mode;
       })
       .catch((error: unknown) => {
-        if (this.pool !== pool) return;
-        this.failToSimulated(
-          `Mirage unavailable: ${
-            error instanceof Error ? error.message : String(error)
-          }`,
-        );
+        if (this.pool === pool && token === this.sourceToken) {
+          this.failToSimulated(
+            `Mirage unavailable: ${
+              error instanceof Error ? error.message : String(error)
+            }`,
+          );
+        }
+        return this.mode;
       });
+  }
+
+  private createCaptureCanvas(): void {
+    this.capture = document.createElement("canvas");
+    this.capture.width = CAPTURE_WIDTH;
+    this.capture.height = CAPTURE_HEIGHT;
+    this.context = this.capture.getContext("2d", {
+      willReadFrequently: true,
+    });
   }
 
   private startSamplingLoop(): void {
@@ -624,8 +705,32 @@ export class MirageTracker {
     }
   }
 
+  private handlePhoneState(state: RTCPeerConnectionState): void {
+    if (this.sourceKind !== "phone") return;
+
+    if (state === "connected") {
+      if (this.mode === "ready") {
+        this.setStatus("ready", readyMessageFor("phone"));
+      }
+      return;
+    }
+    if (state === "disconnected") {
+      if (this.mode === "ready") {
+        this.setStatus("ready", "Phone camera signal lost — reconnecting…");
+      }
+      return;
+    }
+    if (state === "failed" || state === "closed") {
+      this.failToSimulated(
+        "Phone camera disconnected. Use Camera to reconnect.",
+      );
+    }
+  }
+
   private failToSimulated(message: string): void {
-    this.stopPool();
+    this.stopSource();
+    this.stopSimulatedIdle();
+    this.sourceKind = "simulated";
     this.setStatus("simulated", message);
     this.startSimulatedIdle();
   }
@@ -634,7 +739,8 @@ export class MirageTracker {
     this.handlers.onStats?.(this.stats);
   }
 
-  private stopPool(): void {
+  private stopSource(): void {
+    this.sourceToken += 1;
     this.stopSamplingLoop();
     this.batchId += 1;
     this.pool?.dispose();
@@ -650,6 +756,15 @@ export class MirageTracker {
     this.latency = 0;
     this.rate = 0;
     this.latestBlob = undefined;
+    this.stopPhone();
+    this.stopCamera();
+    this.sourceKind = "none";
+  }
+
+  private stopPhone(): void {
+    const phone = this.phone;
+    this.phone = undefined;
+    phone?.close();
   }
 
   private stopCamera(): void {
