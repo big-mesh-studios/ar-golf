@@ -35,6 +35,7 @@ import {
   type ShotOutcome,
   type Vec3,
 } from "@ar-golf/engine";
+import type { PoseLandmark } from "@ar-golf/vision";
 import { createViewport, type Viewport } from "../render/viewport";
 import { CameraRig } from "./camera";
 import { Golfer } from "./avatar";
@@ -90,6 +91,7 @@ export class GolfWorld {
   private fps = 0;
   private playback: ActivePlayback | undefined;
   private flight: ActiveFlight | undefined;
+  private livePose: readonly PoseLandmark[] | undefined;
   private settleAt = 0;
   private settleAction: "advance" | "nextHole" = "advance";
   private lastCarry = 0;
@@ -162,7 +164,7 @@ export class GolfWorld {
       onAim: (direction) => this.nudgeAim(direction),
       onSwing: () => {
         // The HUD's auto-demo path owns the synthetic swing; Space is handled
-        // by the app, which knows whether the Mirage tracker is live.
+        // by the app, which knows whether the pose tracker is live.
         window.dispatchEvent(new CustomEvent("fairway:autoswing"));
       },
       onClub: (club) => this.setClub(club),
@@ -174,6 +176,16 @@ export class GolfWorld {
 
   get canSwing(): boolean {
     return this.mode === "aim" && this.round.phase === "aim";
+  }
+
+  /**
+   * Supplies the latest webcam pose. The avatar follows it while addressing the
+   * ball; a recorded swing takes over the rig during the slow-motion replay.
+   */
+  setPlayerPose(landmarks: readonly PoseLandmark[] | undefined): void {
+    this.livePose = landmarks !== undefined && landmarks.length >= 33
+      ? landmarks
+      : undefined;
   }
 
   setClub(club: ClubId): void {
@@ -227,7 +239,7 @@ export class GolfWorld {
     if (this.mode === "aim") {
       const ball = this.round.balls[this.round.active]!;
       this.cameraRig.address(ball, this.aim);
-      this.golfer.idle(time);
+      this.golfer.idle(time, dt, this.livePose);
       this.updateAimLine();
     } else if (this.mode === "swing") {
       const ball = this.round.balls[this.round.active]!;

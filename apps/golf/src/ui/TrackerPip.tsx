@@ -1,24 +1,28 @@
 import { onSettled } from "solid-js";
-import { describeSample, type MirageStatus } from "@ar-golf/mirage";
-import type { MirageTracker } from "../mirage/tracker";
+import {
+  describeSample,
+  POSE_CONNECTIONS,
+  type VisionStatus,
+} from "@ar-golf/vision";
+import type { VisionTracker } from "../vision/tracker";
 import styles from "./hud.module.css";
 
 export interface TrackerPipProps {
-  readonly tracker: MirageTracker | undefined;
-  readonly status: MirageStatus;
+  readonly tracker: VisionTracker | undefined;
+  readonly status: VisionStatus;
 }
 
-const STATUS_LABEL: Record<MirageStatus, string> = {
+const STATUS_LABEL: Record<VisionStatus, string> = {
   off: "camera off",
-  loading: "loading model",
-  ready: "mirage live",
+  loading: "loading pose model",
+  ready: "pose live",
   simulated: "simulated tracker",
-  error: "vision unavailable",
+  error: "pose unavailable",
 };
 
 /**
- * A small, mirrored camera view with the backswing zone, impact gate, raw
- * Mirage boxes and the smoothed hand dot. A rAF loop rather than a signal keeps
+ * A small, mirrored camera view with the backswing zone, impact gate, pose
+ * skeleton and the smoothed hand dot. A rAF loop rather than a signal keeps
  * the 60 FPS overlay away from Solid's update path.
  */
 export function TrackerPip(props: TrackerPipProps) {
@@ -26,7 +30,7 @@ export function TrackerPip(props: TrackerPipProps) {
 
   const sourceLabel = (): string =>
     props.status === "ready"
-      ? (props.tracker?.sourceLabel ?? "mirage live")
+      ? (props.tracker?.sourceLabel ?? "pose live")
       : STATUS_LABEL[props.status];
 
   onSettled(() => {
@@ -59,7 +63,7 @@ export function TrackerPip(props: TrackerPipProps) {
 
 const paint = (
   canvas: HTMLCanvasElement,
-  tracker: MirageTracker | undefined,
+  tracker: VisionTracker | undefined,
 ): void => {
   const context = canvas.getContext("2d");
   if (context === null) return;
@@ -110,58 +114,70 @@ const paint = (
     context.stroke();
   }
 
-  if (frame !== undefined) {
-    const raw = frame.detection.raw !== "simulated";
-    context.lineWidth = 1.6;
-    for (const object of frame.detection.objects) {
-      const x1 = raw
-        ? width - (object.box[2] / 1000) * width
-        : (object.box[0] / 1000) * width;
-      const x2 = raw
-        ? width - (object.box[0] / 1000) * width
-        : (object.box[2] / 1000) * width;
-      const y1 = (object.box[1] / 1000) * height;
-      const y2 = (object.box[3] / 1000) * height;
-      const hand = object.name.toLowerCase().includes("hand");
-      context.strokeStyle = hand
-        ? "rgba(134, 239, 172, 0.95)"
-        : "rgba(147, 197, 253, 0.65)";
-      context.strokeRect(x1, y1, Math.max(1, x2 - x1), Math.max(1, y2 - y1));
+  const landmarks = frame?.detection.landmarks ?? [];
+  if (landmarks.length >= 33) {
+    context.lineWidth = 1.5;
+    context.strokeStyle = "rgba(134, 239, 172, 0.55)";
+    for (const [from, to] of POSE_CONNECTIONS) {
+      const a = landmarks[from];
+      const b = landmarks[to];
+      if (
+        a === undefined ||
+        b === undefined ||
+        (a.visibility ?? 1) < 0.2 ||
+        (b.visibility ?? 1) < 0.2
+      ) {
+        continue;
+      }
+      // Landmarks are in raw camera space; the PiP is mirrored like the feed.
+      context.beginPath();
+      context.moveTo(width - a.x * width, a.y * height);
+      context.lineTo(width - b.x * width, b.y * height);
+      context.stroke();
     }
 
-    if (frame.hand !== undefined) {
-      const x = (frame.hand.x / 1000) * width;
-      const y = (frame.hand.y / 1000) * height;
-      context.fillStyle = "#fef3c7";
+    for (let index = 0; index < landmarks.length; index += 1) {
+      const landmark = landmarks[index]!;
+      if ((landmark.visibility ?? 1) < 0.2) continue;
+      const wrist = index === 15 || index === 16;
+      context.fillStyle = wrist
+        ? "#fef3c7"
+        : "rgba(147, 197, 253, 0.85)";
       context.beginPath();
-      context.arc(x, y, 4.5, 0, Math.PI * 2);
+      context.arc(
+        width - landmark.x * width,
+        landmark.y * height,
+        wrist ? 4.5 : 2.2,
+        0,
+        Math.PI * 2,
+      );
       context.fill();
-      context.strokeStyle = "rgba(254, 243, 199, 0.55)";
-      context.lineWidth = 2;
-      context.beginPath();
-      context.arc(x, y, 10, 0, Math.PI * 2);
-      context.stroke();
     }
   }
 
-  // The cheap skin blob updates every captured frame, unlike the delayed
-  // Mirage boxes, so it is the player's live “the camera sees my hand” cue.
-  const blob = tracker?.latestBlob;
-  if (blob !== undefined) {
-    const x = (blob.x / 1000) * width;
-    const y = (blob.y / 1000) * height;
-    context.strokeStyle = "rgba(251, 191, 36, 0.9)";
-    context.lineWidth = 1.6;
+  if (frame?.hand !== undefined) {
+    const hand = frame.hand;
+    const x = (hand.x / 1000) * width;
+    const y = (hand.y / 1000) * height;
+    const handWidth = Math.max(2, (hand.w / 1000) * width);
+    const handHeight = Math.max(2, (hand.h / 1000) * height);
+    context.strokeStyle = "rgba(254, 243, 199, 0.7)";
+    context.lineWidth = 1.4;
+    context.strokeRect(
+      x - handWidth / 2,
+      y - handHeight / 2,
+      handWidth,
+      handHeight,
+    );
+
+    context.fillStyle = "#fef3c7";
     context.beginPath();
-    context.arc(x, y, 7, 0, Math.PI * 2);
-    context.moveTo(x - 11, y);
-    context.lineTo(x - 4, y);
-    context.moveTo(x + 4, y);
-    context.lineTo(x + 11, y);
-    context.moveTo(x, y - 11);
-    context.lineTo(x, y - 4);
-    context.moveTo(x, y + 4);
-    context.lineTo(x, y + 11);
+    context.arc(x, y, 4.5, 0, Math.PI * 2);
+    context.fill();
+    context.strokeStyle = "rgba(254, 243, 199, 0.55)";
+    context.lineWidth = 2;
+    context.beginPath();
+    context.arc(x, y, 10, 0, Math.PI * 2);
     context.stroke();
   }
 };

@@ -1,8 +1,8 @@
 # Fairway Mirage
 
 A turn-based 3D golf game with a finite procedurally generated course, precomputed
-chunk LODs, RMSL rendering, a Solid 2 HUD, and webcam swing input from the Cactus
-Compute Mirage vision model.
+chunk LODs, RMSL rendering, a Solid 2 HUD, and live webcam pose tracking with
+Google MediaPipe Pose Landmarker.
 
 The full design and milestone plan is in [`PLAN.md`](./PLAN.md).
 
@@ -18,20 +18,23 @@ pnpm install
 pnpm dev
 ```
 
-The game starts with a simulated swing tracker. Real swing tracking uses the
-Cactus Mirage model:
+The game starts with a simulated swing tracker. Real pose tracking uses the
+MediaPipe Pose Landmarker Lite model, which is not committed to the repository:
 
 ```bash
-pnpm mirage:assets
+pnpm pose:assets
 ```
 
 Then open the game, press **Camera**, and choose **Connect WebRTC**, **JPEG
 fallback**, or **Use this PC's webcam**.
 
-Swing analysis is deliberately not real time. A cheap skin-blob trigger freezes
-the last ~0.8 s of frames when you swing, and four Mirage workers decode the
-batch, so the shot usually appears a few seconds after your swing. The HUD shows
-the analysis progress; the **Swing** button always works as a fallback.
+Pose tracking runs live at roughly 10–12 Hz. MediaPipe infers 33 body landmarks
+in a dedicated worker using the GPU delegate (with a CPU fallback), and the
+tracker maps the hands onto the same swing gate the simulated tracker uses, so a
+real swing launches the ball in near real time. The 3D golfer also mirrors your
+pose while you address the ball, so you can wave, practise a backswing, or move
+your arms freely; only a swing with a real backswing, gate speed and hand height
+launches a shot. The **Swing** button always works as a fallback.
 
 ## Phone camera
 
@@ -69,8 +72,8 @@ To play:
 5. Keep both devices on the same Wi-Fi or hotspot.
 
 WebRTC feeds the tracker directly. The JPEG fallback decodes frames into a hidden
-canvas and exposes a canvas capture stream, so the tracker, blob trigger and
-Mirage pool behave identically. For WebRTC transport diagnostics only,
+canvas and exposes a canvas capture stream, so the pose tracker behaves
+identically on either transport. For WebRTC transport diagnostics only,
 `pnpm webrtc:page` hosts the standalone test page at
 `http://127.0.0.1:9444/pc`.
 
@@ -90,8 +93,8 @@ Enable it once in **Settings → Pages → Build and deployment → Deploy from 
 branch → `gh-pages`**. The first successful workflow run creates the branch; if
 Pages is still set to “GitHub Actions”, switch it to the `gh-pages` branch.
 
-The workflow runs the type checks and tests, tries to fetch the large Mirage
-assets, builds the game, and publishes it. If the Mirage download fails, the game
+The workflow runs the type checks and tests, tries to download the MediaPipe pose
+model, builds the game, and publishes it. If the model download fails, the game
 still deploys and runs in simulated mode.
 
 ## Checks

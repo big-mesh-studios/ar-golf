@@ -66,7 +66,7 @@ has a separate **Start JPEG fallback** mode that serves JPEG over WebSocket on
 port 8766; it runs one media mode at a time, not both. The game exposes **Connect
 WebRTC** and **JPEG fallback** buttons. The JPEG path was validated end to end
 against a synthetic WebSocket JPEG server: automatic WebRTC→JPEG fallback,
-640×480 frames, and a recorded swing through the normal Mirage pipeline.
+640×480 frames, and a recorded swing through the normal pose-tracking pipeline.
 
 ## Variants
 

@@ -1,17 +1,17 @@
 import { createSignal, For, Show } from "solid-js";
 import { CLUBS, type ClubId } from "@ar-golf/engine";
-import type { CameraSource, MirageStatus } from "@ar-golf/mirage";
+import type { CameraSource, VisionStatus } from "@ar-golf/vision";
 import { hud } from "./state";
 import { CameraDialog } from "./CameraDialog";
 import { Scorecard } from "./Scorecard";
 import { TrackerPip } from "./TrackerPip";
 import { Toast } from "./Toast";
-import type { MirageTracker } from "../mirage/tracker";
+import type { VisionTracker } from "../vision/tracker";
 import type { PhoneTransport } from "../camera/phone-camera";
 import styles from "./hud.module.css";
 
 export interface HudProps {
-  readonly tracker?: MirageTracker;
+  readonly tracker?: VisionTracker;
   readonly onClub: (club: ClubId) => void;
   readonly onAim: (direction: number) => void;
   readonly onSwing: () => void;
@@ -20,22 +20,22 @@ export interface HudProps {
   readonly onSimulated: () => void;
 }
 
-const STATUS_LABEL: Record<MirageStatus, string> = {
+const STATUS_LABEL: Record<VisionStatus, string> = {
   off: "off",
   loading: "loading",
-  ready: "mirage",
+  ready: "pose",
   simulated: "simulated",
   error: "error",
 };
 
-const statusLabel = (status: MirageStatus, source: CameraSource): string => {
+const statusLabel = (status: VisionStatus, source: CameraSource): string => {
   if (status !== "ready") return STATUS_LABEL[status];
   if (source === "phone") return "phone cam";
   if (source === "local") return "webcam";
-  return "mirage";
+  return "pose";
 };
 
-const statusClass = (status: MirageStatus): string => {
+const statusClass = (status: VisionStatus): string => {
   switch (status) {
     case "loading":
       return styles.statusLoading;
@@ -99,17 +99,17 @@ export function Hud(props: HudProps) {
       <aside class={styles.monitor}>
         <div class={styles.monitorHead}>
           <span class={styles.monitorTitle}>Launch monitor</span>
-          <span class={[styles.statusChip, statusClass(hud().mirageStatus)]}>
-            {statusLabel(hud().mirageStatus, hud().mirageSource)}
+          <span class={[styles.statusChip, statusClass(hud().visionStatus)]}>
+            {statusLabel(hud().visionStatus, hud().visionSource)}
           </span>
         </div>
 
-        <div class={styles.mirageRow}>
-          <span class={styles.chip}>{hud().mirageRate.toFixed(1)}/s</span>
-          <span class={styles.chip}>{hud().mirageLatency} ms</span>
+        <div class={styles.trackerRow}>
+          <span class={styles.chip}>{hud().visionRate.toFixed(1)}/s</span>
+          <span class={styles.chip}>{hud().visionLatency} ms</span>
           <span class={styles.chip}>{swingLabel(hud().swingPhase)}</span>
         </div>
-        <p class={styles.mirageMessage}>{hud().mirageMessage}</p>
+        <p class={styles.trackerMessage}>{hud().visionMessage}</p>
 
         <div class={styles.telemetry}>
           <div class={styles.telemetryItem}>
@@ -149,7 +149,7 @@ export function Hud(props: HudProps) {
           </div>
         </div>
 
-        <TrackerPip tracker={props.tracker} status={hud().mirageStatus} />
+        <TrackerPip tracker={props.tracker} status={hud().visionStatus} />
       </aside>
 
       <div class={styles.scorecardWrap}>

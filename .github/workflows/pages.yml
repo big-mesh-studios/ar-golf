@@ -43,10 +43,11 @@ jobs:
           pnpm check-types
           pnpm test
 
-      # The Mirage model is large and git-ignored. Fetch it when possible; the
-      # game still deploys and runs in simulated mode if Hugging Face is down.
-      - name: Fetch Mirage assets
-        run: pnpm mirage:assets
+      # The MediaPipe pose model is large and git-ignored. Fetch it when
+      # possible; the game still deploys and runs in simulated mode if Hugging
+      # Face is down.
+      - name: Fetch pose assets
+        run: pnpm pose:assets
         continue-on-error: true
 
       - name: Build the game

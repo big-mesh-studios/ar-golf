@@ -2,8 +2,8 @@
 
 A proper turn-based 3D golf game built from the `golf-prototype.html` idea, with a
 finite, hilly, procedurally generated course, precomputed chunk LODs, an RMSL-rendered
-world, a Solid 2.0 HUD, and webcam swing input from the Cactus Compute **Mirage** vision
-model.
+world, a Solid 2.0 HUD, and live webcam pose tracking with Google MediaPipe **Pose
+Landmarker**.
 
 This file is the working plan and the record of decisions. If the implementation runs
 past the context window, this is the document to resume from.
@@ -16,7 +16,7 @@ past the context window, this is the document to resume from.
   mouse, and webcam.
 - **Course:** a finite course of three holes (`par 4`, `par 4`, `par 3`). Each hole has a
   tee, a curved fairway corridor, a green with a pin, rough, bunkers, ponds, and trees.
-- **Loop:** address the ball → select a club → make a swing (Mirage or simulator) →
+- **Loop:** address the ball → select a club → make a swing (pose tracking or simulator) →
   watch the ball fly and roll → take the next turn → hole out → next hole → final
   scorecard.
 - **Scoring:** strokes per player per hole, total strokes, and score relative to par.
@@ -43,7 +43,7 @@ past the context window, this is the document to resume from.
 | Package manager **pnpm**, **monorepo**                   | `pnpm-workspace.yaml`, `apps/*`, `packages/*`. Pure logic lives in packages so tools can import it later.                                                                                                                          |
 | All LODs precomputed on load                             | Level generation runs in a worker and reports progress. No runtime meshing after the loading bar.                                                                                                                                  |
 | Level is finite                                          | World bounds are known up front, so every chunk and every LOD can be baked once.                                                                                                                                                   |
-| Mirage is ~1.5–2 s/frame on a phone                      | A 10 Hz skin blob notices the downswing; an eight-frame batch is decoded on four workers. Timestamp frames at capture, feed results in capture order, and replay the swing at slow motion. Never couple physics to vision cadence. |
+| MediaPipe Pose Landmarker runs in ~100 ms/frame                 | Run inference in a dedicated module worker with a GPU delegate and CPU fallback, sample at ~10–12 Hz, and never block the render loop. Feed landmarks straight to the swing recorder for near-real-time shots. |
 | Webcam requirements                                      | Camera starts from a user gesture. The game remains playable in a simulated/mouse mode when the camera or model is unavailable.                                                                                                    |
 
 ---
@@ -64,8 +64,8 @@ ar-golf/
       package.json
       vite.config.ts
       tsconfig.json
-      scripts/fetch-mirage-assets.mjs
-      public/mirage/.gitkeep    # large assets are downloaded, not committed
+      scripts/fetch-pose-assets.mjs
+      public/mediapipe/.gitkeep # large assets are downloaded, not committed
       src/
         index.tsx               # Solid render()
         app.tsx                 # canvas + HUD shell + world lifecycle
@@ -79,12 +79,12 @@ ar-golf/
         camera/
           phone-address.ts      # phone URL + HTTP/WebSocket URL parsing
           phone-camera.ts       # WebRTC + JPEG fallback -> MediaStream
-        mirage/
-          mirage-worker.ts      # Cactus WASM inference worker
-          worker-pool.ts        # 4 warm workers + 8-frame batch scheduler
-          worker-protocol.ts
-          tracker.ts            # webcam capture, blob trigger, batch feeding
-          swing-input.ts        # Mirage frames -> swing events
+        vision/
+          pose-worker.ts        # MediaPipe Pose Landmarker worker (GPU → CPU)
+          pose-worker-client.ts # single-in-flight worker client
+          pose-protocol.ts      # worker message types
+          tracker.ts            # webcam capture, live pose sampling, swing filter
+          swing-input.ts        # pose hands -> swing events
         render/
           viewport.ts           # RMSL WebGLRenderer + resize observer
           terrain-material.ts   # RMSL node material for the course
@@ -96,7 +96,7 @@ ar-golf/
           CameraDialog.tsx      # phone / local webcam source picker
           Scorecard.tsx
           LoadingScreen.tsx
-          TrackerPip.tsx        # webcam + Mirage overlay
+          TrackerPip.tsx        # webcam + pose skeleton overlay
           Toast.tsx
           hud.module.css
     phone-cam/                  # Android WebRTC camera + JPEG fallback (Gradle)
@@ -126,12 +126,11 @@ ar-golf/
         types.ts
         index.ts
         *.test.ts
-    mirage/                     # shared Mirage vocabulary + parsing
+    vision/                     # shared pose vocabulary + hand extraction
       src/
         types.ts
-        parse.ts                # object list -> hand samples
+        pose.ts                 # landmarks -> hand samples, skeleton
         simulated.ts            # 10 Hz synthetic tracker
-        blob.ts                 # skin-colour blob + downswing trigger
         index.ts
         *.test.ts
   tools/
@@ -294,75 +293,69 @@ Ponds have shorelines because the terrain is carved below them.
 
 ---
 
-## 7. Mirage integration
+## 7. Pose tracking integration
 
-### What Mirage gives us
+### What MediaPipe gives us
 
-Cactus Compute Mirage is a ~22 MB on-device vision model. One pass returns structured
-objects with names, boxes (`0…1000` image coordinates), scores, positions, masks, OCR and
-relations. The browser build is `cactus.js` + `cactus.wasm` + `mirage.cact` (Apache-2.0),
-running fully locally.
-
-We use the **official Cactus WASM engine**, not the slower pure-JS port.
+Google MediaPipe **Pose Landmarker** (Tasks Vision) is a small on-device model that
+returns 33 body landmarks per frame, each normalised to `0…1` on the image axes with
+`x`, `y`, `z`, `visibility` and `presence`. We use the **Lite** variant (~5.5 MB
+`.task` file) in `VIDEO` mode, which tracks the pose between frames and is fast enough
+for live control. The WebAssembly runtime ships inside the `@mediapipe/tasks-vision`
+npm package; only the `.task` model is downloaded.
 
 ### Assets
 
-`apps/golf/scripts/fetch-mirage-assets.mjs` downloads:
-
-- `cactus.js` and `cactus.wasm` from `Cactus-Compute/cactus` (wasm release folder)
-- `mirage.cact` from `Cactus-Compute/mirage`
-
-into `apps/golf/public/mirage/`, and appends `export default createCactus;` to the engine
-so a module worker can import it. Large model files are git-ignored. `pnpm mirage:assets`
-runs the script.
+`apps/golf/scripts/fetch-pose-assets.mjs` downloads `pose_landmarker_lite.task` from
+Hugging Face (`litert-community/MediaPipe-PoseLandmarker-Lite`) into
+`apps/golf/public/mediapipe/`. The model is git-ignored; `pnpm pose:assets` runs the
+script. Vite bundles the wasm loader and binary via `?url` imports, so the same code
+works on the dev server and under the GitHub Pages sub-path.
 
 ### Worker protocol
 
-`mirage-worker.ts` (module worker):
+`pose-worker.ts` is a module worker:
 
 ```ts
-main → worker: { type: "load", moduleUrl, wasmUrl, modelUrl }
+main → worker: { type: "load", modelUrl }
 worker → main: { type: "progress", phase, loaded, total }
-worker → main: { type: "ready", loadMs }
+worker → main: { type: "ready", loadMs, delegate }
 worker → main: { type: "unavailable", reason }
 
-main → worker: { type: "detect", id, width, height, rgb: ArrayBuffer }
-worker → main: { type: "result", id, ms, objects, raw }
+main → worker: { type: "detect", id, t, bitmap: ImageBitmap }
+worker → main: { type: "result", id, t, ms, landmarks, delegate }
 worker → main: { type: "error", id, message }
 ```
 
-- A pool of four warm workers (capped by core count) runs the batch. Each worker
-  owns its own engine instance and copy of the ~22 MB model; the engine state is
-  process-global per worker, so the model cannot be shared. More than four
-  workers only adds memory and thermal load on the devices we measured.
-- The worker allocates model bytes and RGB buffers in WASM memory, calls
-  `cactus_load` / `cactus_describe`, frees them, and parses the JSON record.
-  Canvas captures arrive as RGBA and are packed to RGB inside the worker.
-- `worker-pool.ts` distributes an eight-frame batch round-robin and streams
-  outcomes back in capture order. The tracker never has more than one batch in
-  flight.
-- Options request only what the swing needs:
-  `sections: ["objects"]`, `fields: ["bbox","score","position"]`, `conf: 0.2`,
-  `max_objects: 16`, `max_tokens: 192`.
+- MediaPipe's web tasks run synchronously on the calling thread, so inference lives in
+  the worker and the game's render loop stays smooth.
+- The worker tries the **GPU** delegate first and falls back to **CPU** if
+  `OffscreenCanvas` WebGL2 is unavailable. The chosen delegate is reported in the HUD.
+- `detectForVideo` requires strictly increasing timestamps in `VIDEO` mode; the worker
+  guards with `Math.max(request.t, lastTimestamp + 1)`.
+- `pose-worker-client.ts` allows exactly one inference in flight. The tracker offers a
+  fresh `ImageBitmap` every ~80 ms and drops the frame if the worker is still busy, so
+  stale frames never queue up.
+- Only the first (and usually only) pose is requested: `numPoses: 1`,
+  confidence thresholds `0.5`.
 
-### Webcam capture and the swing trigger
+### Webcam capture and live sampling
 
-- Started from the HUD **Camera** dialog: connect the Android phone, or use this
-  PC's webcam. The game starts in simulated mode until a source is chosen.
+- Started from the HUD **Camera** dialog: connect the Android phone, or use this PC's
+  webcam. The game starts in simulated mode until a source is chosen.
 - A hidden `<video>` plays the chosen source. For a phone source, the video's
   `srcObject` is the WebRTC `MediaStream` from `ontrack`.
-- Every ~100 ms, draw the video into a 256×192 offscreen canvas and read RGBA.
-- A skin-colour blob detector (`packages/mirage/src/blob.ts`) runs on every
-  frame. It is the 10 Hz signal: when the blob sweeps right through the impact
-  gate after a backswing, the last eight frames (0.8 s) are frozen and sent to
-  the worker pool.
-- Mirage takes ~1.5–2 s per frame on a phone, so the batch is not real time.
-  Four workers decode eight frames in roughly 4–7 s. Each frame is timestamped
-  when captured, and results are fed to `SwingRecorder` in capture order, so the
-  delay does not change the swing geometry.
-- The HUD shows `Analysing swing · n/8 frames`. The manual **Swing** button
-  analyses the current buffer too, and falls back to the demo swing when Mirage
-  cannot find a crossing.
+- Every ~80 ms, draw the video into a 256×192 offscreen canvas and transfer one
+  `ImageBitmap` to the worker.
+- `packages/vision/src/pose.ts` maps the wrist, index, pinky and thumb landmarks of
+  both hands into one `HandSample { x, y, w, h, score, t, rawNames, direct }` in
+  `0…1000` game space, mirrored so moving right on screen moves right in the game.
+  When only one hand is clearly visible it is used alone; otherwise both hands are
+  averaged into the middle of the grip.
+- The raw 33-landmark list is also passed to the renderer, which drives the avatar rig
+  live (see Avatar animation).
+- Because inference is live, a swing is detected in near real time rather than after a
+  batch. The manual **Swing** button still runs the synthetic demo swing.
 - If the model assets are missing or loading fails, the HUD reports **Simulated
   tracker** and the game stays fully playable with the auto-swing.
 
@@ -382,7 +375,7 @@ the same LAN:
 - The game's **Camera** dialog connects the phone and switches the tracker's
   source. `apps/golf/src/camera/phone-camera.ts` creates a recvonly offer (or the
   JPEG socket), consumes the stream, and feeds it through the same hidden
-  `<video>`, capture canvas, blob trigger and Mirage pool as a local webcam.
+  `<video>` and pose worker as a local webcam.
 - The local webcam remains available from the same dialog.
 - 640×480 at 30 fps; VP8/H.264 is negotiated by WebRTC.
 - The phone app is foreground-only. Remaining hardening: a foreground service,
@@ -392,17 +385,16 @@ the same LAN:
 
 ### Hand extraction
 
-`packages/mirage/src/parse.ts`:
+`packages/vision/src/pose.ts`:
 
-- Normalise object names to lowercase.
-- Prefer objects whose names match `hand`, `hands`, `wrist`, `palm`, `fist`, or `arm`.
-- If several hand boxes exist, average them into one “swing hand” sample; keep the raw
-  boxes for the PiP overlay.
-- If no hand is named, fall back to the largest `person`/`golfer` box and derive two
-  plausible hand points at the lower left/right of the box, choosing the one closest to
-  the previous sample.
-- Emit a `HandSample { x, y, w, h, score, t, rawNames }` with `x,y` in `0…1000`,
-  webcam-mirrored so moving right on screen moves right in the game.
+- Reads the 33 MediaPipe landmarks. Wrists are indices 15/16; index, pinky and thumb
+  points add a little box size.
+- Requires a minimum wrist visibility (`0.35`) and hand-point visibility (`0.2`) so a
+  hand hidden behind the body does not drag the sample sideways.
+- If both hands are visible, average them into one “swing hand” sample; keep the raw
+  hand names for the PiP.
+- Emit a `HandSample { x, y, w, h, score, t, rawNames, direct }` with `x,y` in
+  `0…1000`, webcam-mirrored so moving right on screen moves right in the game.
 
 ### Swing state machine (10 Hz input)
 
@@ -431,13 +423,33 @@ This is the prototype’s impact-gate idea, extended with a recorded slow-motion
 The sound/feel goal is “the webcam sees a swing at 10 Hz; the game performs it at about
 0.5× speed”.
 
+### Swing filtering
+
+Live pose control means a wave can sweep across the same gate as a golf swing. The
+avatar stays free to move, but `tracker.ts` only forwards a shot when the recording
+looks like a real swing:
+
+- `backswing >= 0.18` — the hand actually travelled back.
+- `gateSpeed >= 450` — the hand crossed the gate quickly.
+- `impact.y` between `340` and `900` — the hands are in the body-to-hip band at impact,
+  not up at head height.
+
+Anything else still moves the avatar but does not launch the ball.
+
 ### Avatar animation
 
-- `SwingPlayback` converts each sample’s `x` into a swing angle relative to address.
-- The shoulder pivot rotates from address → backswing → impact → follow-through.
-- The torso turns a few degrees; the head stays on the ball.
-- Club head and arms follow the pivot; the ball launches at the impact keyframe.
-- While waiting, the avatar breathes/idles slightly so it never looks frozen.
+- While addressing the ball, the avatar follows the live pose: shoulder, elbow, hip and
+  knee rotations plus a mild torso lean and twist (`apps/golf/src/game/pose-map.ts`).
+- Mapping is 2D/frontal: limbs hang along local −Y and rotate about Z. Depth (`z`) is
+  ignored for limb control because landmark depth is noisy; only a small torso twist
+  uses it. Missing joints keep their rest angle, so a half-visible player stays stable.
+- Joint targets are smoothed over ~80 ms so 10 Hz landmark updates look smooth at
+  60 FPS. This gives free limb control — the model can wave if the player waves.
+- A detected swing still takes over the rig: `SwingPlayback` converts each sample’s `x`
+  into a shoulder-pivot angle, the torso turns, and the ball launches at the impact
+  keyframe during the ~2.4 s slow-motion replay. Live pose control resumes afterwards.
+- While waiting with no live pose, the avatar breathes/idles slightly so it never looks
+  frozen.
 
 ---
 
@@ -495,11 +507,11 @@ physics).
 - **Top bar:** hole number / par, current player, stroke count, wind, current club.
 - **Scorecard (right):** one row per player, per-hole scores, total, `+/-` to par;
   highlights the active player.
-- **Launch monitor (left):** Mirage status (`ready`, `10.2/s`, `simulated`), swing phase,
-  backswing %, ball speed, curve, last carry.
-- **Swing tracker PiP:** mirrored webcam, raw Mirage boxes, smoothed hand dot, backswing
-  zone, impact gate, recent sample trail.
-- **Controls (bottom):** club buttons, aim left/right, Enable Mirage / Simulated mode,
+- **Launch monitor (left):** pose status (`ready`, `10.2/s`, `simulated`), inference
+  latency, swing phase, backswing %, ball speed, curve, last carry.
+- **Swing tracker PiP:** mirrored webcam, pose skeleton, backswing zone, impact gate,
+  recent sample trail and hand dot.
+- **Controls (bottom):** club buttons, aim left/right, Enable tracking / Simulated mode,
   Auto-demo swing, New hole/reset.
 - **Toast:** water penalty, out of bounds, hole out, final result.
 - High-frequency values (FPS, ball telemetry) update at ~10 Hz, not every frame, so Solid
@@ -540,11 +552,12 @@ Solid 2.0 rules followed:
 - Turn order, scorecard, hole transitions, final score.
 - Simulated pointer/auto swing.
 
-### Milestone 4 — Mirage
+### Milestone 4 — Pose tracking
 
-- Asset fetch script, WASM worker, webcam capture.
-- Hand parsing, 10 Hz tracker, HUD status and PiP overlay.
-- Swing recorder + slow-motion avatar playback.
+- Asset fetch script, MediaPipe Pose Landmarker worker, webcam capture.
+- Live hand extraction, HUD status and PiP skeleton overlay.
+- Live avatar rig mirroring plus swing recorder + slow-motion playback.
+- Swing filtering so waving does not launch a shot.
 - Graceful fallback when the model is unavailable.
 
 ### Milestone 5 — polish
@@ -567,25 +580,27 @@ Solid 2.0 rules followed:
    and stops; water and OB are penalised; the score updates.
 5. Two local players alternate turns by distance to the pin; the scorecard tracks all
    holes; a final total is shown.
-6. `pnpm mirage:assets` followed by “Enable Mirage” runs Mirage in the browser, reports
-   ~10 detections/sec, draws boxes in the PiP, and turns real hand motion into a
-   slow-motion avatar swing that launches the ball.
+6. `pnpm pose:assets` followed by “Enable tracking” runs MediaPipe in the browser,
+   reports ~10 detections/sec, draws the skeleton in the PiP, mirrors the player’s pose
+   on the avatar, and turns a real swing into a slow-motion avatar swing that launches
+   the ball (while a wave does not).
 7. `pnpm check-types`, `pnpm test`, and `pnpm build` pass.
 
 ---
 
 ## 12. Risks and open questions
 
-- **Mirage hand naming.** The model names objects from a language model, not a fixed
-  class list. It may say “hand”, “hands”, “person”, or something else. The parser has a
-  hand-word list plus a person-box fallback; the HUD exposes raw names so the vocabulary
-  can be tuned against real captures.
-- **WASM engine behaviour.** The Cactus browser API is a C ABI compiled to WASM
-  (`cactus_load`, `cactus_describe`). The worker wraps it defensively and falls back to
-  simulation on any error. Asset URLs are passed in, so the app works from a subpath.
-- **Model speed vs. 10 Hz.** The blog quotes 74 ms NPU / 107 ms CPU on a recent phone.
-  A laptop browser may be faster or slower. The loop drops frames rather than queueing
-  them; the HUD reports the real rate.
+- **Pose accuracy and confidence.** MediaPipe returns confidence per landmark and can
+  lose a wrist behind the body. The extractor ignores low-confidence joints and the
+  mapper keeps the rest angle for missing joints, so the avatar stays stable; the HUD
+  surface can be tuned against real captures.
+- **Worker/WebGL support.** MediaPipe’s GPU delegate needs `OffscreenCanvas` WebGL2 in
+  the worker. The worker falls back to the CPU delegate on failure, and the tracker
+  falls back to simulation if the model cannot load at all. Asset URLs are passed in,
+  so the app works from a subpath.
+- **Accuracy vs. speed.** The Lite model runs near real time; if it is too slow on a
+  weak device the tracker drops frames rather than queueing them, and the HUD reports
+  the real rate. Swapping to the full model is a one-line model URL change.
 - **LOD seams.** Skirts hide cracks. If they are still visible, the fallback is to make
   neighbouring chunks share a LOD band along their edge, or to use a single higher LOD
   for the near hole.

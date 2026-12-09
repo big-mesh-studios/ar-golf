@@ -5,8 +5,8 @@ dist-*
 .DS_Store
 .vscode
 .idea
-apps/golf/public/mirage/*
-!apps/golf/public/mirage/.gitkeep
+apps/golf/public/mediapipe/*
+!apps/golf/public/mediapipe/.gitkeep
 
 # Android spike build output
 apps/phone-cam/.gradle

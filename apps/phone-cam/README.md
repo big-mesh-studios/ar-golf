@@ -128,7 +128,7 @@ resolution, FPS, candidate types, and skin-detector hits are still measured.
 
 The WebRTC source is integrated into the game as
 `apps/golf/src/camera/phone-camera.ts` and the HUD **Camera** dialog. The phone
-stream feeds the same tracker, blob trigger and Mirage pool as a local webcam.
+stream feeds the same pose tracker as a local webcam.
 
 The app also has a **JPEG over WebSocket** mode on port 8766. The game exposes
 **Connect WebRTC** and **JPEG fallback** buttons; the JPEG path is intended for

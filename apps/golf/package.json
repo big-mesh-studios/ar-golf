@@ -9,12 +9,13 @@
     "preview": "vite preview",
     "check-types": "tsc --noEmit",
     "test": "vitest run --passWithNoTests",
-    "mirage:assets": "node scripts/fetch-mirage-assets.mjs"
+    "pose:assets": "node scripts/fetch-pose-assets.mjs"
   },
   "dependencies": {
     "@ar-golf/course": "workspace:*",
     "@ar-golf/engine": "workspace:*",
-    "@ar-golf/mirage": "workspace:*",
+    "@ar-golf/vision": "workspace:*",
+    "@mediapipe/tasks-vision": "^1.3.0",
     "@random-mesh/rmsl": "catalog:",
     "@solidjs/web": "catalog:",
     "solid-js": "catalog:"

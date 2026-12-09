@@ -3,7 +3,7 @@ import type { BakedLevel } from "@ar-golf/course";
 import type { LevelProgress } from "@ar-golf/course";
 import { createWorld, type GolfWorld } from "./game/world";
 import type { LevelRequest, LevelResponse } from "./game/level-protocol";
-import { MirageTracker } from "./mirage/tracker";
+import { VisionTracker } from "./vision/tracker";
 import { hud, showToast, updateHud } from "./ui/state";
 import { Hud } from "./ui/Hud";
 import { LoadingScreen } from "./ui/LoadingScreen";
@@ -41,39 +41,26 @@ export default function App() {
   let canvas: HTMLCanvasElement | undefined;
   let world: GolfWorld | undefined;
   let worker: Worker | undefined;
-  let tracker: MirageTracker | undefined;
+  let tracker: VisionTracker | undefined;
   let disposed = false;
 
   const [bootError, setBootError] = createSignal<string | null>(null);
 
   const autoSwing = (): void => {
     if (world === undefined || !world.canSwing || tracker === undefined) return;
-
-    const outcome = tracker.triggerSwing();
-    if (outcome === "queued") {
-      showToast(
-        "Analysing your swing on the Mirage pool — a few seconds.",
-        "info",
-      );
-      return;
-    }
-    if (outcome === "busy") {
-      showToast("Still analysing the last swing.", "warn");
-      return;
-    }
     tracker.simulateSwing();
   };
 
   onSettled(() => {
-    tracker = new MirageTracker({
+    tracker = new VisionTracker({
       onStats: (stats) => {
         if (disposed) return;
         updateHud({
-          mirageStatus: stats.status,
-          mirageSource: stats.source,
-          mirageRate: stats.rate,
-          mirageLatency: stats.latencyMs,
-          mirageMessage:
+          visionStatus: stats.status,
+          visionSource: stats.source,
+          visionRate: stats.rate,
+          visionLatency: stats.latencyMs,
+          visionMessage:
             stats.message ??
             "Connect your phone camera, or use the auto-demo swing.",
         });
@@ -88,17 +75,13 @@ export default function App() {
       },
       onFrame: (frame) => {
         if (disposed) return;
+        world?.setPlayerPose(frame.detection.landmarks);
         if (frame.hand === undefined) {
-          updateHud({ mirageMessage: "No hand in view — step back a little." });
+          updateHud({ visionMessage: "No pose in view — step back a little." });
           return;
         }
-        const source = frame.hand.rawNames.includes("skin blob")
-          ? "Skin fallback"
-          : frame.hand.direct
-            ? "Hand"
-            : "Person fallback";
         updateHud({
-          mirageMessage: `${source} · ${frame.hand.rawNames.join(", ")}`,
+          visionMessage: `Pose · ${frame.hand.rawNames.join(" + ")}`,
         });
       },
       onSwing: (recorded) => {

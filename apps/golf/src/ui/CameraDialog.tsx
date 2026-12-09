@@ -117,7 +117,7 @@ export function CameraDialog(props: CameraDialogProps) {
           </div>
         </form>
 
-        <div class={styles.modalStatus}>{hud().mirageMessage}</div>
+        <div class={styles.modalStatus}>{hud().visionMessage}</div>
 
         <div class={styles.modalActions}>
           <button

@@ -400,7 +400,7 @@
   background: rgba(252, 165, 165, 0.13);
 }
 
-.mirageRow {
+.trackerRow {
   display: flex;
   gap: 0.35rem;
   margin-top: 0.55rem;
@@ -415,7 +415,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-.mirageMessage {
+.trackerMessage {
   margin: 0.45rem 0 0;
   color: #7f9b8b;
   font-size: 0.66rem;

@@ -11,7 +11,7 @@
     "build": "pnpm -r --if-present build",
     "check-types": "pnpm -r --if-present check-types",
     "test": "pnpm -r --if-present test",
-    "mirage:assets": "pnpm --filter @ar-golf/game mirage:assets",
+    "pose:assets": "pnpm --filter @ar-golf/game pose:assets",
     "webrtc:spike": "node tools/webrtc-spike/run.mjs",
     "webrtc:page": "node tools/webrtc-spike/serve.mjs",
     "format": "prettier --write .",

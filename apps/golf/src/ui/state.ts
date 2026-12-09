@@ -12,7 +12,7 @@
 
 import { createSignal } from "solid-js";
 import type { RoundSnapshot } from "@ar-golf/engine";
-import type { CameraSource, TrackerStats } from "@ar-golf/mirage";
+import type { CameraSource, TrackerStats } from "@ar-golf/vision";
 
 export type ToastTone = "info" | "warn" | "good";
 
@@ -52,11 +52,11 @@ export interface HudState {
   readonly carry: number;
   readonly lastCarry: number;
 
-  readonly mirageStatus: TrackerStats["status"];
-  readonly mirageSource: CameraSource;
-  readonly mirageRate: number;
-  readonly mirageLatency: number;
-  readonly mirageMessage: string;
+  readonly visionStatus: TrackerStats["status"];
+  readonly visionSource: CameraSource;
+  readonly visionRate: number;
+  readonly visionLatency: number;
+  readonly visionMessage: string;
 
   readonly scorecard: RoundSnapshot | null;
   readonly toast: ToastMessage | null;
@@ -91,11 +91,11 @@ const initialHud = (): HudState => ({
   carry: 0,
   lastCarry: 0,
 
-  mirageStatus: "off",
-  mirageSource: "none",
-  mirageRate: 0,
-  mirageLatency: 0,
-  mirageMessage: "Connect your phone camera, or use the auto-demo swing.",
+  visionStatus: "off",
+  visionSource: "none",
+  visionRate: 0,
+  visionLatency: 0,
+  visionMessage: "Connect your phone camera, or use the auto-demo swing.",
 
   scorecard: null,
   toast: null,

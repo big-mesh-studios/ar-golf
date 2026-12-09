@@ -2,7 +2,7 @@
  * The 10 Hz hand stream becomes a swing recording.
  *
  * `SwingRecorder` owns the gate logic. This adapter adds the HUD-facing
- * backswing/power readout and a single place to feed both real Mirage samples
+ * backswing/power readout and a single place to feed both real pose samples
  * and the synthetic demo, so a fake swing and a webcam swing take exactly the
  * same path through the game.
  */
@@ -12,7 +12,7 @@ import {
   type RecordedSwing,
   type SwingSample,
 } from "@ar-golf/engine";
-import { simulatedSwingSamples, type HandSample } from "@ar-golf/mirage";
+import { simulatedSwingSamples, type HandSample } from "@ar-golf/vision";
 
 export interface SwingInputHandlers {
   onSample?(sample: HandSample): void;
@@ -44,7 +44,7 @@ export class SwingInput {
     this.recorder.tick(now);
   }
 
-  /** Accepts a smoothed hand sample from Mirage or from the simulator. */
+  /** Accepts a smoothed hand sample from pose tracking or the simulator. */
   feed(sample: HandSample): void {
     this.handlers.onSample?.(sample);
 
