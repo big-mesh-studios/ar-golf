@@ -9,6 +9,9 @@ on:
       - ".github/workflows/android-phone-cam.yml"
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     if: github.ref == 'refs/heads/main'
@@ -105,3 +108,24 @@ jobs:
           name: phone-cam-debug-apk
           path: apps/phone-cam/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+
+      - name: Name the public APK
+        run: cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/ar-golf-phone-cam-debug.apk
+
+      - name: Publish public APK release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: phone-cam-latest
+          name: AR Golf Phone Cam (latest debug APK)
+          body: |
+            Debug APK built from `${{ github.sha }}`.
+
+            Install on Android 8+. This is a debug build for the WebRTC/JPEG
+            phone-camera spike, not a Play Store release.
+          files: apps/phone-cam/app/build/outputs/apk/debug/ar-golf-phone-cam-debug.apk
+          prerelease: true
+          make_latest: false
+          overwrite_files: true
+          fail_on_unmatched_files: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

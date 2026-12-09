@@ -39,8 +39,13 @@ For PCs without a webcam, `apps/phone-cam` is a WebRTC camera app for Android.
 It is a separate Gradle project, not a pnpm package.
 
 Build it in Android Studio, with `./gradlew assembleDebug`, or through the
-GitHub Actions APK workflow. See
-[`apps/phone-cam/README.md`](./apps/phone-cam/README.md) for setup and
+GitHub Actions APK workflow. The latest public debug APK is published at:
+
+```text
+https://github.com/clinuxrulz/ar-golf/releases/tag/phone-cam-latest
+```
+
+See [`apps/phone-cam/README.md`](./apps/phone-cam/README.md) for setup and
 troubleshooting.
 
 The phone app runs **one media mode at a time**. The game exposes both matching

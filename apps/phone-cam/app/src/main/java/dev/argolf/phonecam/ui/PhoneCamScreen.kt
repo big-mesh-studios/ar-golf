@@ -21,7 +21,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -183,7 +185,7 @@ private fun ControlsPane(
   modifier: Modifier,
 ) {
   Column(
-    modifier = modifier,
+    modifier = modifier.verticalScroll(rememberScrollState()),
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
     Text(
@@ -206,6 +208,41 @@ private fun ControlsPane(
         fontFamily = FontFamily.Monospace,
       )
     }
+
+    if (state.running) {
+      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(
+          onClick = controller::stop,
+          colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFB91C1C)),
+        ) {
+          Text("Stop")
+        }
+        OutlinedButton(onClick = controller::flipCamera) {
+          Text("Flip camera")
+        }
+      }
+    } else {
+      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(
+          onClick = { onStart(PhoneCamMode.WEBRTC) },
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Text("Start WebRTC")
+        }
+        OutlinedButton(
+          onClick = { onStart(PhoneCamMode.JPEG) },
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Text("Start JPEG fallback")
+        }
+      }
+    }
+
+    Text(
+      state.status,
+      color = if (state.running) Color(0xFF4ADE80) else Color(0xFFFBBF24),
+      fontSize = 13.sp,
+    )
 
     Card(
       colors = CardDefaults.cardColors(containerColor = PhoneCamColors.surface),
@@ -241,43 +278,6 @@ private fun ControlsPane(
         }
       }
     }
-
-    Text(
-      state.status,
-      color = if (state.running) Color(0xFF4ADE80) else Color(0xFFFBBF24),
-      fontSize = 13.sp,
-    )
-
-    if (state.running) {
-      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(
-          onClick = controller::stop,
-          colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFB91C1C)),
-        ) {
-          Text("Stop")
-        }
-        OutlinedButton(onClick = controller::flipCamera) {
-          Text("Flip camera")
-        }
-      }
-    } else {
-      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(
-          onClick = { onStart(PhoneCamMode.WEBRTC) },
-          modifier = Modifier.fillMaxWidth(),
-        ) {
-          Text("Start WebRTC")
-        }
-        OutlinedButton(
-          onClick = { onStart(PhoneCamMode.JPEG) },
-          modifier = Modifier.fillMaxWidth(),
-        ) {
-          Text("Start JPEG fallback")
-        }
-      }
-    }
-
-    Spacer(Modifier.weight(1f))
 
     Text(
       "On the PC game: Camera → use the matching mode above. Both devices must be on the same Wi-Fi.",

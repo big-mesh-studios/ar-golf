@@ -35,14 +35,23 @@ The WebRTC AAR bundles native libraries, so the APK is large (tens of MB).
 ### Build the APK in GitHub Actions
 
 If you do not have Android Studio locally, push the repo and run the
-**Android phone camera spike** workflow from the Actions tab. It builds the
-debug APK and uploads it as the `phone-cam-debug-apk` artifact. The workflow is
+**Android phone camera spike** workflow from the Actions tab. The workflow is
 gated to `main`; pushes or manual runs on a `wip` branch are skipped.
 
-> This project was written inside the repo's Termux environment, which has no
-> Java or Android SDK. It has **not** been compiled here. The Actions workflow
-> is the first real compile; if Gradle reports an error, send the log over and
-> we'll fix it before the next build.
+Each successful build:
+
+- uploads the APK as the `phone-cam-debug-apk` artifact, and
+- publishes/updates the public **`phone-cam-latest`** GitHub release.
+
+Download the latest APK here:
+
+```text
+https://github.com/clinuxrulz/ar-golf/releases/tag/phone-cam-latest
+https://github.com/clinuxrulz/ar-golf/releases/download/phone-cam-latest/ar-golf-phone-cam-debug.apk
+```
+
+The release is public because the repository is public; no GitHub login is
+needed to download the APK.
 
 ## Run
 
