@@ -51,12 +51,17 @@ by the app.
 ## Deploy
 
 Pushes to `main` deploy the web game to GitHub Pages through
-`.github/workflows/pages.yml`. Enable it once in **Settings → Pages → Build and
-deployment → Source: GitHub Actions**.
+`.github/workflows/pages.yml`. The workflow builds `apps/golf/dist` and pushes it
+to the `gh-pages` branch using the same `peaceiris/actions-gh-pages` pattern as
+`../3sat-sim`.
+
+Enable it once in **Settings → Pages → Build and deployment → Deploy from a
+branch → `gh-pages`**. The first successful workflow run creates the branch; if
+Pages is still set to “GitHub Actions”, switch it to the `gh-pages` branch.
 
 The workflow runs the type checks and tests, tries to fetch the large Mirage
-assets, builds `apps/golf/dist`, and publishes it. If the Mirage download fails,
-the game still deploys and runs in simulated mode.
+assets, builds the game, and publishes it. If the Mirage download fails, the game
+still deploys and runs in simulated mode.
 
 ## Checks
 
