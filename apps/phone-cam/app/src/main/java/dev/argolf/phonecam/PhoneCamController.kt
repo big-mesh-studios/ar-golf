@@ -43,12 +43,18 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
+enum class PhoneCamMode {
+  WEBRTC,
+  JPEG,
+}
+
 data class PhoneCamState(
   val running: Boolean = false,
   val status: String = "Idle",
   val url: String? = null,
   val helper: String? = null,
   val jpegUrl: String? = null,
+  val mode: PhoneCamMode? = null,
 )
 
 /**
@@ -98,6 +104,7 @@ class PhoneCamController(private val context: Context) {
   private var wakeLock: PowerManager.WakeLock? = null
 
   @Volatile private var started = false
+  @Volatile private var activeMode: PhoneCamMode? = null
   private var released = false
   private var frontCamera = true
 
@@ -118,41 +125,55 @@ class PhoneCamController(private val context: Context) {
     return view
   }
 
-  fun start() {
+  fun start(mode: PhoneCamMode) {
     if (started) return
+    activeMode = mode
 
-    update(running = true, status = "Starting camera…")
+    update(
+      running = true,
+      status = if (mode == PhoneCamMode.WEBRTC) {
+        "Starting WebRTC camera…"
+      } else {
+        "Starting JPEG fallback…"
+      },
+      mode = mode,
+    )
 
     try {
       acquireWakeLock()
       synchronized(lock) {
         ensureFactory()
-        startCamera()
+        startCamera(mode)
         started = true
       }
 
       val newServer = SignalServer(PORT) { offer -> handleOffer(offer) }
       newServer.start(SOCKET_READ_TIMEOUT_MS, false)
       server = newServer
-      startJpegServer()
+      if (mode == PhoneCamMode.JPEG) startJpegServer()
 
       val address = NetworkAddress.bestIpv4()
       val url = address?.let { "http://$it:$PORT" }
-      val jpegUrl = if (jpegServer != null) {
+      val jpegUrl = if (mode == PhoneCamMode.JPEG && jpegServer != null) {
         address?.let { "ws://$it:$JPEG_PORT/camera" }
       } else {
         null
       }
       update(
         running = true,
-        status = if (url != null) "Waiting for the PC" else "No Wi-Fi address found",
+        status = when {
+          url == null -> "No Wi-Fi address found"
+          mode == PhoneCamMode.WEBRTC -> "Waiting for the PC (WebRTC)"
+          else -> "Waiting for the PC (JPEG fallback)"
+        },
         url = url,
-        helper = if (url != null) {
-          "In the game: Camera → Connect phone"
-        } else {
-          "Connect the phone to Wi-Fi or a hotspot"
+        helper = when {
+          url == null -> "Connect the phone to Wi-Fi or a hotspot"
+          mode == PhoneCamMode.WEBRTC -> "In the game: Camera → Connect WebRTC"
+          else -> "In the game: Camera → JPEG fallback"
         },
         jpegUrl = jpegUrl,
+        mode = mode,
       )
     } catch (error: Throwable) {
       Log.e(TAG, "start failed", error)
@@ -162,6 +183,7 @@ class PhoneCamController(private val context: Context) {
         status = "Could not start: ${error.message ?: error.javaClass.simpleName}",
         url = null,
         helper = null,
+        mode = null,
       )
     }
   }
@@ -169,6 +191,7 @@ class PhoneCamController(private val context: Context) {
   fun stop() {
     val wasActive =
       started || server != null || jpegServer != null || peerConnection != null
+    activeMode = null
     if (!wasActive) {
       releaseWakeLock()
       update(
@@ -177,6 +200,7 @@ class PhoneCamController(private val context: Context) {
         url = null,
         helper = null,
         jpegUrl = null,
+        mode = null,
       )
       return
     }
@@ -195,6 +219,7 @@ class PhoneCamController(private val context: Context) {
       url = null,
       helper = null,
       jpegUrl = null,
+      mode = null,
     )
   }
 
@@ -216,19 +241,22 @@ class PhoneCamController(private val context: Context) {
   fun refreshAddress() {
     val address = NetworkAddress.bestIpv4()
     val url = address?.let { "http://$it:$PORT" }
-    val jpegUrl = if (jpegServer != null) {
+    val mode = activeMode
+    val jpegUrl = if (mode == PhoneCamMode.JPEG && jpegServer != null) {
       address?.let { "ws://$it:$JPEG_PORT/camera" }
     } else {
       null
     }
     update(
       url = url,
-      helper = if (url != null) {
-        "In the game: Camera → Connect phone"
-      } else {
-        "No Wi-Fi address found"
+      helper = when {
+        url == null -> "No Wi-Fi address found"
+        mode == PhoneCamMode.WEBRTC -> "In the game: Camera → Connect WebRTC"
+        mode == PhoneCamMode.JPEG -> "In the game: Camera → JPEG fallback"
+        else -> "Start WebRTC or JPEG fallback"
       },
       jpegUrl = jpegUrl,
+      mode = mode,
     )
   }
 
@@ -261,6 +289,11 @@ class PhoneCamController(private val context: Context) {
    */
   fun handleOffer(offerSdp: String): JSONObject = synchronized(lock) {
     if (!started) throw IllegalStateException("Camera is not running")
+    if (activeMode != PhoneCamMode.WEBRTC) {
+      throw IllegalStateException(
+        "Phone app is in JPEG fallback mode; use the JPEG fallback button.",
+      )
+    }
     val track = videoTrack ?: throw IllegalStateException("Camera track is not ready")
     val pcFactory = factory ?: throw IllegalStateException("WebRTC is not ready")
 
@@ -387,7 +420,7 @@ class PhoneCamController(private val context: Context) {
       .createPeerConnectionFactory()
   }
 
-  private fun startCamera() {
+  private fun startCamera(mode: PhoneCamMode) {
     val egl = eglBase ?: EglBase.create().also { eglBase = it }
     val pcFactory = factory ?: throw IllegalStateException("No PeerConnectionFactory")
     val enumerator = Camera2Enumerator(context)
@@ -410,13 +443,15 @@ class PhoneCamController(private val context: Context) {
       val createdTrack = pcFactory.createVideoTrack("phone-camera", createdSource)
       track = createdTrack
       renderer?.let { createdTrack.addSink(it) }
-      val sink = object : VideoSink {
-        override fun onFrame(frame: VideoFrame) {
-          maybeEncodeJpeg(frame)
+      if (mode == PhoneCamMode.JPEG) {
+        val sink = object : VideoSink {
+          override fun onFrame(frame: VideoFrame) {
+            maybeEncodeJpeg(frame)
+          }
         }
+        createdTrack.addSink(sink)
+        jpegSink = sink
       }
-      createdTrack.addSink(sink)
-      jpegSink = sink
       opened.startCapture(VIDEO_WIDTH, VIDEO_HEIGHT, VIDEO_FPS)
 
       capturer = opened
@@ -571,11 +606,11 @@ class PhoneCamController(private val context: Context) {
   private fun startJpegServer() {
     try {
       val jpeg = JpegStreamServer(JPEG_PORT) { count ->
-        if (started) {
+        if (started && activeMode == PhoneCamMode.JPEG) {
           if (count > 0) {
             update(status = "PC connected via JPEG fallback")
-          } else if (peerConnection == null) {
-            update(status = "Waiting for the PC")
+          } else {
+            update(status = "Waiting for the PC (JPEG fallback)")
           }
         }
       }
@@ -602,7 +637,7 @@ class PhoneCamController(private val context: Context) {
   private fun maybeEncodeJpeg(frame: VideoFrame) {
     val jpeg = jpegServer
     if (jpeg == null || !jpeg.hasClients) {
-      frame.release()
+      // The VideoSink caller owns the incoming reference; do not release it.
       return
     }
 
@@ -611,7 +646,6 @@ class PhoneCamController(private val context: Context) {
       now - lastJpegAt < JPEG_INTERVAL_MS ||
       !jpegEncoding.compareAndSet(false, true)
     ) {
-      frame.release()
       return
     }
     lastJpegAt = now
@@ -633,10 +667,6 @@ class PhoneCamController(private val context: Context) {
       frame.release()
       jpegEncoding.set(false)
       Log.e(TAG, "JPEG executor rejected a frame", error)
-    } finally {
-      // Release the sink's original reference; the retained one is released
-      // either by the executor or by the catch above.
-      frame.release()
     }
   }
 
@@ -731,8 +761,9 @@ class PhoneCamController(private val context: Context) {
     url: String? = _state.value.url,
     helper: String? = _state.value.helper,
     jpegUrl: String? = _state.value.jpegUrl,
+    mode: PhoneCamMode? = _state.value.mode,
   ) {
-    _state.value = PhoneCamState(running, status, url, helper, jpegUrl)
+    _state.value = PhoneCamState(running, status, url, helper, jpegUrl, mode)
   }
 
   private open class SdpObserverAdapter : SdpObserver {

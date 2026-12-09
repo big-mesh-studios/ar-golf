@@ -43,7 +43,8 @@ GitHub Actions APK workflow. See
 [`apps/phone-cam/README.md`](./apps/phone-cam/README.md) for setup and
 troubleshooting.
 
-The phone serves two transports:
+The phone app runs **one media mode at a time**. The game exposes both matching
+buttons:
 
 - **WebRTC** on `http://<phone-ip>:8765` — native `MediaStream`, lowest latency.
 - **JPEG over WebSocket** on `ws://<phone-ip>:8766/camera` — plain TCP fallback
@@ -52,16 +53,19 @@ The phone serves two transports:
 
 To play:
 
-1. Open **AR Golf Phone Cam** on the phone, tap **Start camera**, and note the
-   `http://<phone-ip>:8765` URL.
-2. In the game, click **Camera**, enter that URL, and press **Connect WebRTC**.
-3. If the HUD stays on _connecting_, reopen **Camera** and press **JPEG
-   fallback** instead.
-4. Keep both devices on the same Wi-Fi or hotspot.
+1. Open **AR Golf Phone Cam** on the phone and choose **Start WebRTC** or
+   **Start JPEG fallback**. Grant camera permission if asked.
+2. Note the `http://<phone-ip>:8765` game address. In JPEG mode the app also
+   shows `ws://<phone-ip>:8766/camera`.
+3. In the game, click **Camera**, enter that HTTP URL, and press the matching
+   transport button: **Connect WebRTC** or **JPEG fallback**.
+4. If WebRTC stays on _connecting_, press **Stop** on the phone, choose **Start
+   JPEG fallback**, then use the game's **JPEG fallback** button.
+5. Keep both devices on the same Wi-Fi or hotspot.
 
-WebRTC still feeds the tracker directly. The JPEG fallback decodes frames into a
-hidden canvas and exposes a canvas capture stream, so the tracker, blob trigger
-and Mirage pool behave identically. For transport diagnostics only,
+WebRTC feeds the tracker directly. The JPEG fallback decodes frames into a hidden
+canvas and exposes a canvas capture stream, so the tracker, blob trigger and
+Mirage pool behave identically. For WebRTC transport diagnostics only,
 `pnpm webrtc:page` hosts the standalone test page at
 `http://127.0.0.1:9444/pc`.
 

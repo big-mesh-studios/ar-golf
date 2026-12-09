@@ -78,10 +78,9 @@ export function CameraDialog(props: CameraDialogProps) {
         </div>
 
         <p class={styles.modalHint}>
-          On the phone, open <strong>AR Golf Phone Cam</strong>, tap{" "}
-          <strong>Start camera</strong>, and enter the URL it shows. Both
-          devices must be on the same Wi-Fi. WebRTC is fastest; if it stays on{" "}
-          <em>connecting</em>, use the JPEG fallback.
+          On the phone, open <strong>AR Golf Phone Cam</strong> and tap{" "}
+          <strong>Start WebRTC</strong> or <strong>Start JPEG fallback</strong>.
+          Use the matching button here. Both devices must be on the same Wi-Fi.
         </p>
 
         <form

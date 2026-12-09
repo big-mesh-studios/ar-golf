@@ -373,11 +373,12 @@ the same LAN:
 
 - The phone hosts a tiny HTTP signalling endpoint (`POST /offer`, non-trickle
   ICE) and answers with its camera track. No STUN/TURN is needed on a home LAN.
-- A second transport serves JPEG frames over WebSocket on port 8766, using the
-  same WebRTC camera track. The HUD **Camera** dialog exposes **Connect WebRTC**
-  and **JPEG fallback**; the fallback is for PCs/networks where the ICE handshake
-  stalls. It decodes frames into a hidden canvas and exposes a capture stream, so
-  the tracker sees a `MediaStream` either way.
+- A second transport serves JPEG frames over WebSocket on port 8766. The phone
+  app runs **one media mode at a time** — Start WebRTC or Start JPEG fallback —
+  and the HUD **Camera** dialog exposes the matching buttons. The fallback is for
+  PCs/networks where the ICE handshake stalls. It decodes frames into a hidden
+  canvas and exposes a capture stream, so the tracker sees a `MediaStream` either
+  way.
 - The game's **Camera** dialog connects the phone and switches the tracker's
   source. `apps/golf/src/camera/phone-camera.ts` creates a recvonly offer (or the
   JPEG socket), consumes the stream, and feeds it through the same hidden

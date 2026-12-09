@@ -272,7 +272,7 @@ export class MirageTracker {
             }`;
       const hint =
         transport === "webrtc"
-          ? " Try the JPEG fallback in the Camera dialog."
+          ? " If WebRTC stalls, switch the phone to Start JPEG fallback and use the JPEG button."
           : "";
       this.failToSimulated(`${detail}${hint}`);
       return this.mode;

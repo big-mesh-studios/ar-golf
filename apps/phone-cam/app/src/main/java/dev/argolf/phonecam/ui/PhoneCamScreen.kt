@@ -35,7 +35,9 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -48,6 +50,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import dev.argolf.phonecam.PhoneCamController
+import dev.argolf.phonecam.PhoneCamMode
 import dev.argolf.phonecam.PhoneCamState
 
 @Composable
@@ -65,19 +68,22 @@ fun PhoneCamScreen() {
     view.keepScreenOn = state.running
   }
 
+  var pendingMode by remember { mutableStateOf(PhoneCamMode.WEBRTC) }
+
   val permissionLauncher = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.RequestPermission(),
   ) { granted ->
-    if (granted) controller.start() else controller.setPermissionDenied()
+    if (granted) controller.start(pendingMode) else controller.setPermissionDenied()
   }
 
-  val onStart: () -> Unit = {
+  val onStart: (PhoneCamMode) -> Unit = { mode ->
+    pendingMode = mode
     val granted = ContextCompat.checkSelfPermission(
       context,
       Manifest.permission.CAMERA,
     ) == PackageManager.PERMISSION_GRANTED
     if (granted) {
-      controller.start()
+      controller.start(mode)
     } else {
       permissionLauncher.launch(Manifest.permission.CAMERA)
     }
@@ -173,7 +179,7 @@ private fun ControlsPane(
   context: Context,
   controller: PhoneCamController,
   state: PhoneCamState,
-  onStart: () -> Unit,
+  onStart: (PhoneCamMode) -> Unit,
   modifier: Modifier,
 ) {
   Column(
@@ -186,11 +192,20 @@ private fun ControlsPane(
       color = Color.White,
     )
     Text(
-      "WebRTC spike",
+      "WebRTC + JPEG fallback",
       color = PhoneCamColors.accent,
       fontSize = 12.sp,
       fontFamily = FontFamily.Monospace,
     )
+
+    state.mode?.let { mode ->
+      Text(
+        "Mode: ${if (mode == PhoneCamMode.WEBRTC) "WebRTC" else "JPEG fallback"}",
+        color = Color(0xFF93C5FD),
+        fontSize = 11.sp,
+        fontFamily = FontFamily.Monospace,
+      )
+    }
 
     Card(
       colors = CardDefaults.cardColors(containerColor = PhoneCamColors.surface),
@@ -200,7 +215,7 @@ private fun ControlsPane(
         modifier = Modifier.fillMaxWidth().padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
       ) {
-        Text("PC signalling URL", color = Color(0xFF93C5FD), fontSize = 11.sp)
+        Text("Game address", color = Color(0xFF93C5FD), fontSize = 11.sp)
         Text(
           url ?: "No Wi-Fi address",
           color = Color.White,
@@ -212,7 +227,7 @@ private fun ControlsPane(
         }
         state.jpegUrl?.let { jpeg ->
           Text(
-            "JPEG fallback: $jpeg",
+            "JPEG stream: $jpeg",
             color = Color(0xFF93C5FD),
             fontFamily = FontFamily.Monospace,
             fontSize = 11.sp,
@@ -233,28 +248,39 @@ private fun ControlsPane(
       fontSize = 13.sp,
     )
 
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-      if (state.running) {
+    if (state.running) {
+      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Button(
           onClick = controller::stop,
           colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFB91C1C)),
         ) {
           Text("Stop")
         }
-      } else {
-        Button(onClick = onStart) {
-          Text("Start camera")
+        OutlinedButton(onClick = controller::flipCamera) {
+          Text("Flip camera")
         }
       }
-      OutlinedButton(onClick = controller::flipCamera, enabled = state.running) {
-        Text("Flip camera")
+    } else {
+      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(
+          onClick = { onStart(PhoneCamMode.WEBRTC) },
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Text("Start WebRTC")
+        }
+        OutlinedButton(
+          onClick = { onStart(PhoneCamMode.JPEG) },
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Text("Start JPEG fallback")
+        }
       }
     }
 
     Spacer(Modifier.weight(1f))
 
     Text(
-      "On the PC: run `pnpm webrtc:page`, open http://127.0.0.1:9444/pc, and enter the URL above.",
+      "On the PC game: Camera → use the matching mode above. Both devices must be on the same Wi-Fi.",
       color = Color(0xFF94A3B8),
       fontSize = 11.sp,
     )

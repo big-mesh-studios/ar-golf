@@ -48,18 +48,19 @@ gated to `main`; pushes or manual runs on a `wip` branch are skipped.
 
 1. Put the phone and PC on the same network.
 2. Open **AR Golf Phone Cam**.
-3. Tap **Start camera** and grant the camera permission.
-4. Note the URL, for example `http://192.168.1.42:8765`. The app also shows the
-   JPEG fallback URL (`ws://192.168.1.42:8766/camera`) and has copy buttons.
-5. In the game on the PC, click **Camera**, enter the HTTP URL, and press
-   **Connect WebRTC**. If it stays on _connecting_, reopen **Camera** and press
-   **JPEG fallback**. The game derives the WebSocket URL from the HTTP URL.
+3. Choose **Start WebRTC** or **Start JPEG fallback** and grant camera
+   permission.
+4. Note the game address, for example `http://192.168.1.42:8765`. In JPEG mode
+   the app also shows the JPEG stream URL (`ws://192.168.1.42:8766/camera`).
+5. In the game on the PC, click **Camera**, enter the HTTP URL, and press the
+   matching button: **Connect WebRTC** or **JPEG fallback**. The game derives the
+   WebSocket URL from the HTTP URL.
+6. To switch transports, press **Stop** first, then start the other mode.
 
-For transport diagnostics without the game, run `pnpm webrtc:page`, open
-`http://127.0.0.1:9444/pc`, enter the phone URL, and press **Connect** (WebRTC
-only).
+For WebRTC transport diagnostics without the game, run `pnpm webrtc:page`, open
+`http://127.0.0.1:9444/pc`, enter the phone URL, and press **Connect**.
 
-The app status changes to **PC connected** when either the game or the test page
+The app status changes to **PC connected** when the matching game/test page
 connects. The automated headless harness is separate:
 
 ```bash
@@ -68,8 +69,10 @@ pnpm webrtc:spike
 
 ## What to check
 
-- **Connect WebRTC** displays the camera on a PC where ICE succeeds.
-- **JPEG fallback** displays the camera on a PC where WebRTC stalls.
+- **Start WebRTC + Connect WebRTC** displays the camera on a PC where ICE
+  succeeds.
+- **Start JPEG fallback + JPEG fallback** displays the camera on a PC where
+  WebRTC stalls.
 - The app stays connected for several minutes.
 - **Flip camera** switches the feed.
 - The app survives normal foreground use.
@@ -82,6 +85,8 @@ resolution, FPS, candidate types, and skin-detector hits are still measured.
 
 ## Known limits
 
+- The app runs one media transport at a time. Stop it before switching between
+  WebRTC and JPEG fallback.
 - No foreground service yet: backgrounding the app or turning the screen off may
   stop the camera.
 - No pairing token: anyone on the LAN who knows the URL can connect.
@@ -116,10 +121,18 @@ The WebRTC source is integrated into the game as
 `apps/golf/src/camera/phone-camera.ts` and the HUD **Camera** dialog. The phone
 stream feeds the same tracker, blob trigger and Mirage pool as a local webcam.
 
-The app now also serves JPEG frames over WebSocket on port 8766. The game
-exposes **Connect WebRTC** and **JPEG fallback** buttons; the JPEG path is
-intended for PCs/networks where the WebRTC ICE handshake stalls. Both transports
-use the same camera track, so the phone only opens the camera once.
+The app also has a **JPEG over WebSocket** mode on port 8766. The game exposes
+**Connect WebRTC** and **JPEG fallback** buttons; the JPEG path is intended for
+PCs/networks where the WebRTC ICE handshake stalls.
+
+The phone app now runs **one media mode at a time**:
+
+- **Start WebRTC** — camera track + WebRTC signalling only.
+- **Start JPEG fallback** — camera track + JPEG sink + WebSocket server only.
+
+This keeps the JPEG encoder out of the normal WebRTC path and avoids a native
+`VideoFrame` ownership bug: the JPEG sink only retains frames it asynchronously
+encodes; it never releases the caller-owned incoming frame.
 
 Remaining hardening:
 
