@@ -440,11 +440,11 @@ class PhoneCamController(private val context: Context) {
 
   private fun observer(): PeerConnection.Observer =
     object : PeerConnection.Observer {
-      override fun onSignalingChange(state: PeerConnection.SignalingState?) {
+      override fun onSignalingChange(state: PeerConnection.SignalingState) {
         Log.d(TAG, "signalling: $state")
       }
 
-      override fun onIceConnectionChange(state: PeerConnection.IceConnectionState?) {
+      override fun onIceConnectionChange(state: PeerConnection.IceConnectionState) {
         Log.d(TAG, "ice: $state")
         if (!started) return
         when (state) {
@@ -464,29 +464,29 @@ class PhoneCamController(private val context: Context) {
         Log.d(TAG, "ice receiving: $receiving")
       }
 
-      override fun onIceGatheringChange(state: PeerConnection.IceGatheringState?) {
+      override fun onIceGatheringChange(state: PeerConnection.IceGatheringState) {
         if (state == PeerConnection.IceGatheringState.COMPLETE) {
           iceGatheringLatch?.countDown()
         }
       }
 
-      override fun onIceCandidate(candidate: IceCandidate?) {
-        Log.d(TAG, "candidate: ${candidate?.sdp}")
+      override fun onIceCandidate(candidate: IceCandidate) {
+        Log.d(TAG, "candidate: ${candidate.sdp}")
       }
 
-      override fun onIceCandidatesRemoved(candidates: Array<IceCandidate>?) {
-        Log.d(TAG, "candidates removed: ${candidates?.size ?: 0}")
+      override fun onIceCandidatesRemoved(candidates: Array<out IceCandidate>) {
+        Log.d(TAG, "candidates removed: ${candidates.size}")
       }
 
-      override fun onAddStream(stream: MediaStream?) {
+      override fun onAddStream(stream: MediaStream) {
         Log.d(TAG, "add stream")
       }
 
-      override fun onRemoveStream(stream: MediaStream?) {
+      override fun onRemoveStream(stream: MediaStream) {
         Log.d(TAG, "remove stream")
       }
 
-      override fun onDataChannel(channel: DataChannel?) {
+      override fun onDataChannel(channel: DataChannel) {
         Log.d(TAG, "data channel")
       }
 
