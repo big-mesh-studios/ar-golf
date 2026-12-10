@@ -27,6 +27,7 @@ import {
 } from "@ar-golf/course";
 import { TerrainMaterial } from "../render/terrain-material";
 import { WaterMaterial } from "../render/water-material";
+import { createBoundary } from "./boundary";
 
 export interface CourseView {
   readonly group: Group;
@@ -207,6 +208,8 @@ export const createCourseView = (
 
   const trees = addTrees(group, level.course.trees);
   disposables.push(...trees.geometry);
+  const boundary = createBoundary(group, level.course, terrain);
+  disposables.push(...boundary.geometries);
   const flagGeometries = addFlags(group, level);
   disposables.push(...flagGeometries);
 
