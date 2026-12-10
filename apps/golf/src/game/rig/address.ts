@@ -1,21 +1,24 @@
 /**
- * Where the golfer stands to address the ball.
+ * Where the golfer stands relative to the ball.
  *
- * A golfer does not stand behind the ball looking down the fairway — they
- * stand beside it, chest across the target line, with the ball in front of the
- * lead foot. The authored swing is a side-on motion in the avatar's own space,
- * so this placement is what turns that sideways swing into a strike down the
- * target line: the club comes through the ball towards the aim while the body
- * pivots on the spot.
+ * Both the idle stance and the side-on address are the same formula:
  *
- * The offset is derived from the authored ball spot rather than hard-coded, so
- * moving the ball in the swing keeps the address and impact contact exact.
+ *   root = ball − R(yaw) · ballLocal
+ *
+ * so the authored ball spot always lands on the real ball. `idleYaw` faces
+ * down the target line — the old stance, used while the avatar mirrors a live
+ * player waving or dancing. `swingYaw` turns 90° about the ball to put the
+ * golfer beside it, chest across the target line, which is what maps the
+ * authored side-on sweep onto the shot.
+ *
+ * Because the two differ only by a turn about the ball, the golfer can rotate
+ * between them during the start of a replay and the club stays on the ball.
  */
 
 import { Vector3D } from "./math";
 import { ballLocal } from "./swing-motion";
 
-export interface AddressPlacement {
+export interface Placement {
   /** The avatar root, in world space. */
   readonly position: Vector3D;
   /** The avatar's turn about +Y, in radians. */
@@ -24,24 +27,25 @@ export interface AddressPlacement {
   readonly ball: Vector3D;
 }
 
-/** Where to stand, and how to face, to address `ball` when aiming along `aim`. */
-export function addressPlacement(
+/** Facing down the target line, as the golfer idles and mirrors the player. */
+export function idleYaw(aim: number): number {
+  return -aim;
+}
+
+/** Facing across the target line, beside the ball, ready to swing. */
+export function swingYaw(aim: number, side: -1 | 1 = 1): number {
+  return -aim - (side * Math.PI) / 2;
+}
+
+/** The root that puts the authored ball spot on `ball` when turned by `yaw`. */
+export function placementFor(
   ball: { x: number; y: number; z: number },
-  aim: number,
+  yaw: number,
   side: -1 | 1 = 1,
-): AddressPlacement {
-  const rightX = Math.cos(aim);
-  const rightZ = Math.sin(aim);
-
-  // Face across the target line, towards the ball's side of it.
-  const facingX = rightX * side;
-  const facingZ = rightZ * side;
-  const rotation = Math.atan2(-facingX, -facingZ);
-
-  // Put the authored ball spot on the real ball: root = ball - R(rotation)·ball.
+): Placement {
   const local = ballLocal(side);
-  const cos = Math.cos(rotation);
-  const sin = Math.sin(rotation);
+  const cos = Math.cos(yaw);
+  const sin = Math.sin(yaw);
   const offsetX = local.x * cos + local.z * sin;
   const offsetZ = -local.x * sin + local.z * cos;
 
@@ -51,7 +55,25 @@ export function addressPlacement(
       ball.y - local.y,
       ball.z - offsetZ,
     ),
-    rotation,
+    rotation: yaw,
     ball: local,
   };
+}
+
+/** Where to stand while idling, facing down the target line. */
+export function idlePlacement(
+  ball: { x: number; y: number; z: number },
+  aim: number,
+  side: -1 | 1 = 1,
+): Placement {
+  return placementFor(ball, idleYaw(aim), side);
+}
+
+/** Where to stand at address, beside the ball and across the target line. */
+export function addressPlacement(
+  ball: { x: number; y: number; z: number },
+  aim: number,
+  side: -1 | 1 = 1,
+): Placement {
+  return placementFor(ball, swingYaw(aim, side), side);
 }

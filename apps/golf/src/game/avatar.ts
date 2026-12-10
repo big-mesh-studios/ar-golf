@@ -25,7 +25,13 @@ import type { Vec3 } from "@ar-golf/engine";
 import type { PoseLandmark } from "@ar-golf/vision";
 import { mapPose, REST_POSE, type GolferPose } from "./pose-map";
 import { applyArmIk } from "./rig/arm-ik";
-import { addressPlacement } from "./rig/address";
+import {
+  idlePlacement,
+  idleYaw,
+  placementFor,
+  swingYaw,
+  type Placement,
+} from "./rig/address";
 import {
   CLUB_GRIP,
   CLUB_LEAN,
@@ -53,6 +59,8 @@ const LIVE_SMOOTHING = 13;
 const ADDRESS_BLEND_SPEED = 6;
 /** How long a replay eases back into the live/idle pose afterwards. */
 const SWING_TRANSITION = 0.28;
+/** How much of the replay the golfer takes to turn into the side-on stance. */
+const SWING_TURN = 0.14;
 
 const shortestDelta = (from: number, to: number): number => {
   const turn = Math.PI * 2;
@@ -120,6 +128,9 @@ export class Golfer {
   private applied: GolferPose = { ...REST_POSE };
   /** The ball in the avatar's own space, for resting the club on at address. */
   private ball = ballLocal(1);
+  private aim = 0;
+  private side: -1 | 1 = 1;
+  private ballWorld = Vector3D.create();
   /** 1 while resting in the address posture, 0 once a live player appears. */
   private addressBlend = 1;
   private swingMotion: BoneMotion | undefined;
@@ -255,14 +266,28 @@ export class Golfer {
   }
 
   place(ball: Vec3, aim: number, side: -1 | 1 = 1): void {
-    const address = addressPlacement(ball, aim, side);
-    this.ball = address.ball;
+    this.aim = aim;
+    this.side = side;
+    this.ballWorld = Vector3D.create(ball.x, ball.y, ball.z);
+    // A new address supersedes any lingering replay blend.
+    this.swingActive = false;
+    this.transitionFrom = undefined;
+    this.clubTransitionFrom = undefined;
+    this.transition = 0;
+    // Idling faces down the target line so the live pose mirrors the player
+    // head-on; a replay turns into the side-on stance from here.
+    this.applyPlacement(idlePlacement(this.ballWorld, aim, side));
+  }
+
+  /** Puts the root at `placement`, keeping the authored ball spot on the ball. */
+  private applyPlacement(placement: Placement): void {
+    this.ball = placement.ball;
     this.root.position.set(
-      address.position.x,
-      address.position.y,
-      address.position.z,
+      placement.position.x,
+      placement.position.y,
+      placement.position.z,
     );
-    this.root.rotation.y = address.rotation;
+    this.root.rotation.y = placement.rotation;
   }
 
   /**
@@ -284,6 +309,16 @@ export class Golfer {
     const local = poseSkeleton(this.skeleton, this.swingMotion, time);
     applyArmIk(local, this.parents, handTargetAt(fraction, direction));
     this.applyLocal(local);
+
+    // Turn from the forward-facing idle stance into the side-on address over
+    // the opening of the replay. Both stances are turns about the ball, so the
+    // club stays locked to the ball through the pivot.
+    const turn = clamp(fraction / SWING_TURN, 0, 1);
+    const eased = turn * turn * (3 - 2 * turn);
+    const from = idleYaw(this.aim);
+    const yaw = from + (swingYaw(this.aim, direction) - from) * eased;
+    this.side = direction;
+    this.applyPlacement(placementFor(this.ballWorld, yaw, direction));
 
     const hand = this.rightHandTransform(local);
     if (hand !== undefined) {
@@ -326,6 +361,7 @@ export class Golfer {
 
     const local = this.idleLocal(time);
     if (this.transitionFrom === undefined) {
+      this.applyPlacement(idlePlacement(this.ballWorld, this.aim, this.side));
       this.applyLocal(local);
       this.applyIdleClub(local);
       return;
@@ -334,6 +370,12 @@ export class Golfer {
     this.transition += step;
     const share = clamp(this.transition / SWING_TRANSITION, 0, 1);
     const eased = share * share * (3 - 2 * share);
+
+    // Pivot back out of the side-on stance as the replay eases into idle.
+    const sideOn = swingYaw(this.aim, this.side);
+    const yaw = sideOn + (idleYaw(this.aim) - sideOn) * eased;
+    this.applyPlacement(placementFor(this.ballWorld, yaw, this.side));
+
     const blended = blendTransforms(this.transitionFrom, local, eased);
     this.applyLocal(blended);
     this.applyIdleClub(blended, eased);
