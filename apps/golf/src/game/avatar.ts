@@ -25,6 +25,7 @@ import type { Vec3 } from "@ar-golf/engine";
 import type { PoseLandmark } from "@ar-golf/vision";
 import { mapPose, REST_POSE, type GolferPose } from "./pose-map";
 import { applyArmIk } from "./rig/arm-ik";
+import { addressPlacement } from "./rig/address";
 import {
   CLUB_GRIP,
   CLUB_LEAN,
@@ -254,17 +255,14 @@ export class Golfer {
   }
 
   place(ball: Vec3, aim: number, side: -1 | 1 = 1): void {
-    const forwardX = Math.sin(aim);
-    const forwardZ = -Math.cos(aim);
-    const rightX = Math.cos(aim);
-    const rightZ = Math.sin(aim);
-    this.ball = ballLocal(side);
+    const address = addressPlacement(ball, aim, side);
+    this.ball = address.ball;
     this.root.position.set(
-      ball.x - forwardX * 0.95 + rightX * 0.52 * side,
-      ball.y - 0.16,
-      ball.z - forwardZ * 0.95 + rightZ * 0.52 * side,
+      address.position.x,
+      address.position.y,
+      address.position.z,
     );
-    this.root.rotation.y = -aim;
+    this.root.rotation.y = address.rotation;
   }
 
   /**
