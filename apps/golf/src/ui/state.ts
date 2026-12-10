@@ -58,6 +58,8 @@ export interface HudState {
   readonly visionLatency: number;
   readonly visionMessage: string;
 
+  /** True while the player is driving the buggy. */
+  readonly driving: boolean;
   readonly scorecard: RoundSnapshot | null;
   readonly toast: ToastMessage | null;
   readonly final: boolean;
@@ -97,6 +99,7 @@ const initialHud = (): HudState => ({
   visionLatency: 0,
   visionMessage: "Connect your phone camera, or use the auto-demo swing.",
 
+  driving: false,
   scorecard: null,
   toast: null,
   final: false,

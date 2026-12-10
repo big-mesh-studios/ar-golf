@@ -185,6 +185,10 @@ export default function App() {
           onClub={(club) => world?.setClub(club)}
           onAim={(direction) => world?.nudgeAim(direction)}
           onSwing={autoSwing}
+          onToggleBuggy={() => world?.toggleBuggy()}
+          onDrive={(control, pressed) =>
+            world?.setDriveButton(control, pressed)
+          }
           onConnectPhone={(url, transport) =>
             void tracker?.enablePhone(url, transport)
           }

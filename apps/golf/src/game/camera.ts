@@ -12,7 +12,7 @@ import { PerspectiveCamera, Vector3 } from "@random-mesh/rmsl/scene";
 import { heightAt, type BakedCourse } from "@ar-golf/course";
 import type { Vec3 } from "@ar-golf/engine";
 
-export type CameraMode = "address" | "flight";
+export type CameraMode = "address" | "flight" | "drive";
 
 const clamp = (value: number, lo: number, hi: number): number =>
   Math.max(lo, Math.min(hi, value));
@@ -100,6 +100,34 @@ export class CameraRig {
     );
   }
 
+  /**
+   * A chase camera for the buggy. It sits behind the heading and looks a little
+   * way down the nose, with the height and distance easing out as speed picks
+   * up so a full-speed run across the fairway still reads clearly.
+   */
+  drive(
+    position: { readonly x: number; readonly y: number; readonly z: number },
+    heading: number,
+    speed: number,
+  ): void {
+    this.mode = "drive";
+    const forwardX = Math.sin(heading);
+    const forwardZ = Math.cos(heading);
+    const back = 6.3 + Math.min(speed * 0.32, 3.2);
+    const height = 3.1 + Math.min(speed * 0.09, 1.2);
+
+    this.targetPosition.set(
+      position.x - forwardX * back,
+      position.y + height,
+      position.z - forwardZ * back,
+    );
+    this.targetLook.set(
+      position.x + forwardX * 5.5,
+      position.y + 1.05,
+      position.z + forwardZ * 5.5,
+    );
+  }
+
   update(dt: number): void {
     if (!this.initialised) {
       this.position.copy(this.targetPosition);
@@ -107,7 +135,8 @@ export class CameraRig {
       this.initialised = true;
     }
 
-    const speed = this.mode === "flight" ? 5.8 : 2.4;
+    const speed =
+      this.mode === "flight" ? 5.8 : this.mode === "drive" ? 4.2 : 2.4;
     const alpha = 1 - Math.exp(-speed * dt);
     this.position.lerp(this.targetPosition, alpha);
     this.look.lerp(this.targetLook, Math.min(1, alpha * 1.3));

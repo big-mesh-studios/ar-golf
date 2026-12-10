@@ -22,4 +22,5 @@ overrides:
   babel-preset-solid: "catalog:"
 
 allowBuilds:
+  "@swc/core": true
   esbuild: true

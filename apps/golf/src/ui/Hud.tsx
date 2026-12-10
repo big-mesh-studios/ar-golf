@@ -8,6 +8,7 @@ import { TrackerPip } from "./TrackerPip";
 import { Toast } from "./Toast";
 import type { VisionTracker } from "../vision/tracker";
 import type { PhoneTransport } from "../camera/phone-camera";
+import type { DriveControl } from "../game/input";
 import styles from "./hud.module.css";
 
 export interface HudProps {
@@ -15,6 +16,8 @@ export interface HudProps {
   readonly onClub: (club: ClubId) => void;
   readonly onAim: (direction: number) => void;
   readonly onSwing: () => void;
+  readonly onToggleBuggy: () => void;
+  readonly onDrive: (control: DriveControl, pressed: boolean) => void;
   readonly onConnectPhone: (url: string, transport: PhoneTransport) => void;
   readonly onLocalCamera: () => void;
   readonly onSimulated: () => void;
@@ -157,40 +160,96 @@ export function Hud(props: HudProps) {
       </div>
 
       <footer class={styles.controls}>
-        <div class={styles.clubRow}>
-          <For each={CLUBS}>
-            {(club) => (
-              <button
-                class={[
-                  styles.club,
-                  { [styles.clubActive]: hud().clubId === club.id },
-                ]}
-                onClick={() => props.onClub(club.id)}
-                title={`${club.name} · ${club.maxCarry} m full carry`}
-              >
-                <span class={styles.clubShort}>{club.shortName}</span>
-                <span class={styles.clubName}>{club.name}</span>
-              </button>
-            )}
-          </For>
-        </div>
+        <Show
+          when={!hud().driving}
+          fallback={
+            <div class={styles.drivePad}>
+              <span class={styles.driveHint}>Drive to the ball</span>
+              <div class={styles.driveGrid}>
+                <DriveButton
+                  control="forward"
+                  label="▲"
+                  className={styles.driveUp}
+                  onDrive={props.onDrive}
+                />
+                <DriveButton
+                  control="left"
+                  label="◀"
+                  className={styles.driveLeft}
+                  onDrive={props.onDrive}
+                />
+                <DriveButton
+                  control="brake"
+                  label="●"
+                  className={styles.driveBrake}
+                  onDrive={props.onDrive}
+                />
+                <DriveButton
+                  control="right"
+                  label="▶"
+                  className={styles.driveRight}
+                  onDrive={props.onDrive}
+                />
+                <DriveButton
+                  control="back"
+                  label="▼"
+                  className={styles.driveDown}
+                  onDrive={props.onDrive}
+                />
+              </div>
+            </div>
+          }
+        >
+          <div class={styles.clubRow}>
+            <For each={CLUBS}>
+              {(club) => (
+                <button
+                  class={[
+                    styles.club,
+                    { [styles.clubActive]: hud().clubId === club.id },
+                  ]}
+                  onClick={() => props.onClub(club.id)}
+                  title={`${club.name} · ${club.maxCarry} m full carry`}
+                >
+                  <span class={styles.clubShort}>{club.shortName}</span>
+                  <span class={styles.clubName}>{club.name}</span>
+                </button>
+              )}
+            </For>
+          </div>
+        </Show>
 
         <div class={styles.actionRow}>
-          <button class={styles.action} onClick={() => props.onAim(-1)}>
+          <button
+            class={styles.action}
+            onClick={() => props.onAim(-1)}
+            disabled={hud().driving}
+          >
             ◀ Aim
           </button>
           <button
             class={[styles.action, styles.swing]}
             onClick={props.onSwing}
-            disabled={hud().final}
+            disabled={hud().final || hud().driving}
           >
             Swing
             <span class={styles.key}>Space</span>
           </button>
-          <button class={styles.action} onClick={() => props.onAim(1)}>
+          <button
+            class={styles.action}
+            onClick={() => props.onAim(1)}
+            disabled={hud().driving}
+          >
             Aim ▶
           </button>
           <span class={styles.divider} />
+          <button
+            class={[styles.action, { [styles.buggyActive]: hud().driving }]}
+            onClick={props.onToggleBuggy}
+            title="Hop in or out of the buggy (B)"
+          >
+            Buggy
+          </button>
           <button class={styles.action} onClick={() => setCameraOpen(true)}>
             Camera
           </button>
@@ -224,6 +283,41 @@ export function Hud(props: HudProps) {
         </div>
       </Show>
     </>
+  );
+}
+
+interface DriveButtonProps {
+  readonly control: DriveControl;
+  readonly label: string;
+  readonly className: string;
+  readonly onDrive: (control: DriveControl, pressed: boolean) => void;
+}
+
+/**
+ * One hold-to-drive pad button. Pointer capture means a thumb can slide off the
+ * button mid-turn without leaving the buggy stuck at full throttle.
+ */
+function DriveButton(props: DriveButtonProps) {
+  return (
+    <button
+      class={[styles.driveButton, props.className]}
+      onPointerDown={(event) => {
+        event.preventDefault();
+        event.currentTarget.setPointerCapture(event.pointerId);
+        props.onDrive(props.control, true);
+      }}
+      onPointerUp={(event) => {
+        if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+          event.currentTarget.releasePointerCapture(event.pointerId);
+        }
+        props.onDrive(props.control, false);
+      }}
+      onPointerCancel={() => props.onDrive(props.control, false)}
+      onLostPointerCapture={() => props.onDrive(props.control, false)}
+      onContextMenu={(event) => event.preventDefault()}
+    >
+      {props.label}
+    </button>
   );
 }
 

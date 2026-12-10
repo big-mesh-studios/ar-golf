@@ -12,6 +12,7 @@ import {
   AmbientLight,
   BoxGeometry,
   DirectionalLight,
+  Group,
   Mesh,
   MeshBasicMaterial,
   MeshLambertMaterial,
@@ -28,11 +29,16 @@ import {
   BALL_RADIUS,
   GolfRound,
   SwingPlayback,
+  distance2D,
+  launchVelocity,
   simulateShot,
   type ClubId,
   type ClubId as Club,
+  type HoleSummary,
   type RecordedSwing,
+  type ShotEvent,
   type ShotOutcome,
+  type ShotRequest,
   type Vec3,
 } from "@ar-golf/engine";
 import type { PoseLandmark } from "@ar-golf/vision";
@@ -40,11 +46,15 @@ import { createViewport, type Viewport } from "../render/viewport";
 import { CameraRig } from "./camera";
 import { Golfer } from "./avatar";
 import { createCourseView, type CourseView } from "./course-view";
+import { DestinationMarker } from "./destination-marker";
+import { fallbackBuggyModel, loadBuggyModel } from "./kart-model";
+import { GolfPhysics, type BuggyInput, type BuggyPose } from "./physics-world";
 import { alignReplayProgress } from "./rig/swing-motion";
-import { createInput } from "./input";
+import { createInput, type DriveControl } from "./input";
 import { showToast, updateHud } from "../ui/state";
 
-type Mode = "aim" | "swing" | "flight" | "settle" | "holeOver" | "finished";
+type Mode =
+  "aim" | "drive" | "swing" | "flight" | "settle" | "holeOver" | "finished";
 
 interface ActivePlayback {
   readonly playback: SwingPlayback;
@@ -58,6 +68,19 @@ interface ActiveFlight {
   readonly shotOrigin: Vec3;
   previous: Vec3;
   index: number;
+}
+
+interface LiveFlight {
+  readonly shotOrigin: Vec3;
+  previous: Vec3;
+  readonly startedAt: number;
+}
+
+interface FlightSummary {
+  readonly final: Vec3;
+  readonly events: readonly ShotEvent[];
+  readonly carry: number;
+  readonly total: number;
 }
 
 const PLAYERS = [
@@ -80,6 +103,9 @@ export class GolfWorld {
   private readonly deleteInput: () => void;
   private readonly wind: Vec3;
   private readonly windLabel: string;
+  private readonly physics: GolfPhysics | undefined;
+  private readonly buggyRoot: Group;
+  private readonly marker: DestinationMarker;
 
   private mode: Mode = "aim";
   private club: ClubId = "driver";
@@ -94,11 +120,20 @@ export class GolfWorld {
   private fps = 0;
   private playback: ActivePlayback | undefined;
   private flight: ActiveFlight | undefined;
+  private liveFlight: LiveFlight | undefined;
   private livePose: readonly PoseLandmark[] | undefined;
   private settleAt = 0;
   private settleAction: "advance" | "nextHole" = "advance";
   private lastCarry = 0;
+  private lastHoleNumber = 0;
   private disposed = false;
+  private readonly driveHeld: Record<DriveControl, boolean> = {
+    forward: false,
+    back: false,
+    left: false,
+    right: false,
+    brake: false,
+  };
 
   constructor(canvas: HTMLCanvasElement, level: BakedLevel) {
     this.course = level.course;
@@ -161,6 +196,39 @@ export class GolfWorld {
     this.golfer = new Golfer(this.round.currentPlayer.colour);
     scene.add(this.golfer.root);
 
+    const buggySpawn = this.buggySpawnFor(firstHole);
+    const buggyHeading = Math.atan2(
+      firstHole.pin.x - buggySpawn.x,
+      firstHole.pin.z - buggySpawn.z,
+    );
+    let physics: GolfPhysics | undefined;
+    try {
+      physics = new GolfPhysics(level, buggySpawn, buggyHeading);
+    } catch (error) {
+      console.warn(
+        "Physics unavailable; falling back to the trace shot simulation.",
+        error,
+      );
+    }
+    this.physics = physics;
+    this.lastHoleNumber = firstHole.number;
+    this.physics?.placeBall(this.round.balls[this.round.active]!);
+
+    this.buggyRoot = new Group();
+    this.buggyRoot.name = "buggy";
+    const placeholder = fallbackBuggyModel();
+    this.buggyRoot.add(placeholder);
+    scene.add(this.buggyRoot);
+    void loadBuggyModel().then((model) => {
+      if (this.disposed) return;
+      this.buggyRoot.remove(placeholder);
+      this.buggyRoot.add(model);
+    });
+    const pose = this.physics?.buggyPose();
+    if (pose !== undefined) this.placeBuggyModel(pose);
+
+    this.marker = new DestinationMarker(scene);
+
     this.deleteInput = createInput(canvas, {
       onOrbit: (dx, dy) => this.cameraRig.orbit(dx, dy),
       onZoom: (delta) => this.cameraRig.setZoom(delta),
@@ -171,6 +239,9 @@ export class GolfWorld {
         window.dispatchEvent(new CustomEvent("fairway:autoswing"));
       },
       onClub: (club) => this.setClub(club),
+      onToggleBuggy: () => this.toggleBuggy(),
+      isDriving: () => this.mode === "drive",
+      onDrive: (control, pressed) => this.setDriveButton(control, pressed),
     });
 
     this.viewport.renderer.setAnimationLoop((time) => this.frame(time));
@@ -208,6 +279,40 @@ export class GolfWorld {
     updateHud({ aimDegrees: Math.round((this.aim * 180) / Math.PI) });
   }
 
+  /** Hops into or out of the buggy. Driving is only allowed while aiming. */
+  toggleBuggy(): void {
+    if (this.physics === undefined) {
+      showToast("Physics is unavailable on this device.", "warn");
+      return;
+    }
+    if (this.mode === "aim") {
+      this.mode = "drive";
+      this.aimLine.visible = false;
+      this.marker.setVisible(true);
+      updateHud({ driving: true });
+      showToast(
+        "Drive to the ball: WASD / arrows, or the touch pad. B to hop out.",
+        "info",
+      );
+      return;
+    }
+    if (this.mode === "drive") {
+      this.mode = "aim";
+      this.clearDrive();
+      this.marker.setVisible(false);
+      this.aimLine.visible = true;
+      const ball = this.round.balls[this.round.active]!;
+      this.cameraRig.address(ball, this.aim);
+      this.golfer.place(ball, this.aim, this.lastDirection);
+      updateHud({ driving: false });
+    }
+  }
+
+  setDriveButton(control: DriveControl, pressed: boolean): void {
+    if (this.mode !== "drive" && pressed) return;
+    this.driveHeld[control] = pressed;
+  }
+
   /** Starts a recorded swing. Returns false when the ball is not addressable. */
   playSwing(recorded: RecordedSwing): boolean {
     if (!this.canSwing) return false;
@@ -238,6 +343,10 @@ export class GolfWorld {
     this.lastFrame = time;
     this.clock = time;
 
+    this.physics?.update(dt, this.driveInput());
+    const pose = this.physics?.buggyPose();
+    if (pose !== undefined) this.placeBuggyModel(pose);
+
     this.updatePlayback(time);
     this.updateFlight(time);
 
@@ -246,6 +355,16 @@ export class GolfWorld {
       this.cameraRig.address(ball, this.aim);
       this.golfer.idle(time, dt, this.livePose);
       this.updateAimLine();
+    } else if (this.mode === "drive") {
+      const ball = this.round.balls[this.round.active]!;
+      const ground = heightAt(this.course, ball.x, ball.z);
+      this.marker.update(ball.x, ground + 0.03, ball.z, time);
+      this.cameraRig.drive(
+        pose ?? ball,
+        this.buggyHeading(pose),
+        this.physics?.buggySpeed() ?? 0,
+      );
+      this.golfer.idle(time, dt, this.livePose);
     } else if (this.mode === "swing") {
       const ball = this.round.balls[this.round.active]!;
       this.cameraRig.address(ball, this.aim);
@@ -301,16 +420,38 @@ export class GolfWorld {
 
   private launchShot(recorded: RecordedSwing, time: number): void {
     const ball = this.round.balls[this.round.active]!;
-    const outcome = simulateShot(this.course, ball, {
+    const shot: ShotRequest = {
       club: this.club,
       power: recorded.power,
       aim: this.aim,
       curve: recorded.curve,
       wind: this.wind,
-    });
+    };
 
     this.round.beginShot();
     this.mode = "flight";
+
+    if (this.physics !== undefined) {
+      this.physics.launchBall(ball, shot, time);
+      this.liveFlight = {
+        shotOrigin: ball,
+        previous: ball,
+        startedAt: time,
+      };
+      const launch = launchVelocity(shot);
+      this.lastCarry = 0;
+      updateHud({
+        ballSpeed: Math.round(launch.speed * 3.6),
+        curveLabel: curveName(recorded.curve),
+        carry: 0,
+        lastCarry: 0,
+        power: recorded.power,
+        backswing: recorded.backswing,
+      });
+      return;
+    }
+
+    const outcome = simulateShot(this.course, ball, shot);
     this.flight = {
       outcome,
       startedAt: time,
@@ -330,6 +471,36 @@ export class GolfWorld {
   }
 
   private updateFlight(time: number): void {
+    const live = this.liveFlight;
+    if (live !== undefined && this.physics !== undefined) {
+      const point = this.physics.ballPosition();
+      this.ball.position.set(point.x, point.y, point.z);
+      this.cameraRig.follow(point, live.previous);
+      live.previous = { x: point.x, y: point.y, z: point.z };
+      if (this.physics.hasBallEvent()) {
+        const event = this.physics.takeBallEvent();
+        if (event !== undefined) {
+          const total = distance2D(event.position, {
+            x: live.shotOrigin.x,
+            y: 0,
+            z: live.shotOrigin.z,
+          });
+          this.liveFlight = undefined;
+          this.finishFlight(
+            {
+              final: event.position,
+              events: [event],
+              carry: this.physics.ballCarry(),
+              total,
+            },
+            live.shotOrigin,
+            time,
+          );
+        }
+      }
+      return;
+    }
+
     const active = this.flight;
     if (active === undefined) return;
 
@@ -349,14 +520,26 @@ export class GolfWorld {
 
     const last = trace[trace.length - 1]!;
     if (elapsed >= last.t) {
-      this.finishFlight(active, time);
+      this.flight = undefined;
+      this.finishFlight(
+        {
+          final: active.outcome.final,
+          events: active.outcome.events,
+          carry: active.outcome.carry,
+          total: active.outcome.total,
+        },
+        active.shotOrigin,
+        time,
+      );
     }
   }
 
-  private finishFlight(active: ActiveFlight, time: number): void {
-    this.flight = undefined;
-    const outcome = active.outcome;
-    const terminal = outcome.events.find((event) => event.kind !== "rest");
+  private finishFlight(
+    summary: FlightSummary,
+    shotOrigin: Vec3,
+    time: number,
+  ): void {
+    const terminal = summary.events.find((event) => event.kind !== "rest");
 
     if (terminal?.kind === "water") {
       this.round.addPenalty(1);
@@ -376,14 +559,14 @@ export class GolfWorld {
       );
     } else if (terminal?.kind === "ob") {
       this.round.addPenalty(1);
-      this.round.placeBall(active.shotOrigin);
+      this.round.placeBall(shotOrigin);
       showToast("Out of bounds — one-stroke penalty. Replay the shot.", "warn");
     } else if (terminal?.kind === "holed") {
       this.round.holeOut();
       showToast("Hole out!", "good");
     } else {
-      this.round.placeBall(outcome.final);
-      showToast(`${Math.round(outcome.total)} m.`, "info");
+      this.round.placeBall(summary.final);
+      showToast(`${Math.round(summary.total)} m.`, "info");
     }
 
     if (
@@ -394,16 +577,14 @@ export class GolfWorld {
       showToast("Maximum strokes — picked up.", "warn");
     }
 
-    this.ball.position.set(
-      this.round.balls[this.round.active]!.x,
-      this.round.balls[this.round.active]!.y,
-      this.round.balls[this.round.active]!.z,
-    );
+    const placed = this.round.balls[this.round.active]!;
+    this.ball.position.set(placed.x, placed.y, placed.z);
+    this.physics?.placeBall(placed);
     this.mode = "settle";
     this.settleAction = "advance";
     this.settleAt = time + 0.85;
     updateHud({
-      carry: Math.round(outcome.carry),
+      carry: Math.round(summary.carry),
       lastCarry: this.lastCarry,
     });
     this.publishRound();
@@ -444,20 +625,68 @@ export class GolfWorld {
   private beginAim(time: number): void {
     this.mode = "aim";
     this.flight = undefined;
+    this.liveFlight = undefined;
     this.playback = undefined;
     this.aimLine.visible = true;
+    this.marker.setVisible(false);
+    this.clearDrive();
+    updateHud({ driving: false });
 
     const ball = this.round.balls[this.round.active]!;
     const pin = this.round.hole.pin;
     this.aim = Math.atan2(pin.x - ball.x, -(pin.z - ball.z));
     this.ball.position.set(ball.x, ball.y, ball.z);
+    this.physics?.placeBall(ball);
     this.golfer.setColour(this.round.currentPlayer.colour);
     this.golfer.place(ball, this.aim, this.lastDirection);
     this.golfer.clearSwing();
     this.cameraRig.address(ball, this.aim);
+
+    if (this.round.hole.number !== this.lastHoleNumber) {
+      this.lastHoleNumber = this.round.hole.number;
+      const spawn = this.buggySpawnFor(this.round.hole);
+      const heading = Math.atan2(pin.x - spawn.x, pin.z - spawn.z);
+      this.physics?.respawnBuggy(spawn, heading);
+    }
+
     this.updateAimLine();
     this.publishRound();
     this.lastFrame = time;
+  }
+
+  private buggySpawnFor(hole: HoleSummary): Vec3 {
+    const x = hole.tee.x + 4;
+    const z = hole.tee.z + 6;
+    return { x, y: heightAt(this.course, x, z) + BALL_RADIUS, z };
+  }
+
+  private driveInput(): BuggyInput {
+    const held = this.driveHeld;
+    const throttle =
+      held.forward && !held.back ? 1 : held.back && !held.forward ? -1 : 0;
+    const steer = (held.left ? 1 : 0) - (held.right ? 1 : 0);
+    return { throttle, steer, brake: held.brake };
+  }
+
+  private clearDrive(): void {
+    this.driveHeld.forward = false;
+    this.driveHeld.back = false;
+    this.driveHeld.left = false;
+    this.driveHeld.right = false;
+    this.driveHeld.brake = false;
+  }
+
+  private buggyHeading(pose: BuggyPose | undefined): number {
+    if (pose === undefined) return Math.PI;
+    return Math.atan2(
+      2 * (pose.qw * pose.qy + pose.qx * pose.qz),
+      1 - 2 * (pose.qy * pose.qy + pose.qz * pose.qz),
+    );
+  }
+
+  private placeBuggyModel(pose: BuggyPose): void {
+    this.buggyRoot.position.set(pose.x, pose.y, pose.z);
+    this.buggyRoot.quaternion.set(pose.qx, pose.qy, pose.qz, pose.qw);
   }
 
   private updateAimLine(): void {
@@ -496,6 +725,8 @@ export class GolfWorld {
     this.disposed = true;
     this.deleteInput();
     this.viewport.renderer.setAnimationLoop(null);
+    this.physics?.dispose();
+    this.marker.dispose();
     this.golfer.dispose();
     this.courseView.dispose();
     this.viewport.dispose();
