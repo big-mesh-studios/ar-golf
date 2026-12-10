@@ -287,4 +287,17 @@ describe("default course", () => {
     expect(DEFAULT_COURSE.holes.map((hole) => hole.number)).toEqual([1, 2, 3]);
     expect(DEFAULT_COURSE.height.flats).toBeDefined();
   });
+
+  it("keeps generous rough around the playable holes", () => {
+    const { bounds, holes } = DEFAULT_COURSE;
+    const padding = 75;
+    for (const hole of holes) {
+      for (const point of [hole.tee, hole.pin]) {
+        expect(point.x - bounds.xMin).toBeGreaterThan(padding);
+        expect(bounds.xMax - point.x).toBeGreaterThan(padding);
+        expect(point.z - bounds.zMin).toBeGreaterThan(padding);
+        expect(bounds.zMax - point.z).toBeGreaterThan(padding);
+      }
+    }
+  });
 });

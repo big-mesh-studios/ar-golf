@@ -10,11 +10,15 @@ import type { CourseSpec } from "./types";
 export const DEFAULT_COURSE: CourseSpec = {
   seed: 20261208,
   name: "Mirage Links",
+  // Rough padding around the three holes. The tee row sits at z = 0, the
+  // farthest pin at z = -302, and the outermost pins at x = ±176, so this
+  // leaves ~80 m behind the tees, ~140 m beyond the far green and ~145 m to
+  // either side. The extra rough keeps the boundary out of the playable view.
   bounds: {
-    xMin: -260,
-    xMax: 260,
-    zMin: -360,
-    zMax: 20,
+    xMin: -320,
+    xMax: 320,
+    zMin: -440,
+    zMax: 80,
   },
   height: {
     seed: 20261208,
@@ -88,5 +92,5 @@ export const DEFAULT_COURSE: CourseSpec = {
   chunkSize: 40,
   lodSteps: [2, 4, 8],
   treeSeed: 99173,
-  maxTrees: 420,
+  maxTrees: 2800,
 };
