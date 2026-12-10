@@ -40,6 +40,7 @@ import { createViewport, type Viewport } from "../render/viewport";
 import { CameraRig } from "./camera";
 import { Golfer } from "./avatar";
 import { createCourseView, type CourseView } from "./course-view";
+import { alignReplayProgress } from "./rig/swing-motion";
 import { createInput } from "./input";
 import { showToast, updateHud } from "../ui/state";
 
@@ -183,9 +184,8 @@ export class GolfWorld {
    * ball; a recorded swing takes over the rig during the slow-motion replay.
    */
   setPlayerPose(landmarks: readonly PoseLandmark[] | undefined): void {
-    this.livePose = landmarks !== undefined && landmarks.length >= 33
-      ? landmarks
-      : undefined;
+    this.livePose =
+      landmarks !== undefined && landmarks.length >= 33 ? landmarks : undefined;
   }
 
   setClub(club: ClubId): void {
@@ -277,7 +277,11 @@ export class GolfWorld {
     const active = this.playback;
     if (active === undefined) return;
     const frame = active.playback.sampleAt((time - active.startedAt) * 1000);
-    this.golfer.setSwing(frame.sample.x);
+    const impactShare = active.playback.impactMs / active.playback.durationMs;
+    this.golfer.setSwing(
+      alignReplayProgress(frame.progress, impactShare),
+      active.playback.recorded.direction,
+    );
 
     if (!active.fired && frame.impact) {
       active.fired = true;
@@ -286,6 +290,7 @@ export class GolfWorld {
     if (frame.done) {
       this.playback = undefined;
       if (this.mode === "swing") this.mode = "aim";
+      this.golfer.clearSwing();
     }
   }
 
@@ -443,7 +448,7 @@ export class GolfWorld {
     this.ball.position.set(ball.x, ball.y, ball.z);
     this.golfer.setColour(this.round.currentPlayer.colour);
     this.golfer.place(ball, this.aim);
-    this.golfer.setSwing(500);
+    this.golfer.clearSwing();
     this.cameraRig.address(ball, this.aim);
     this.updateAimLine();
     this.publishRound();

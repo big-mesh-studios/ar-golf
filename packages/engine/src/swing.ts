@@ -16,6 +16,24 @@ export const GATE_X = 500;
 export const IDLE_TIMEOUT_MS = 1500;
 export const PLAYBACK_MS = 2400;
 
+/**
+ * A swing can go either way. The gate is centred at {@link GATE_X}; the hand
+ * must first leave the address band on one side (backswing) and then cross the
+ * gate back through the middle. `BACKSWING_X` is the left departure edge and
+ * {@link BACKSWING_X_MAX} the symmetric right edge, so left- and right-handed
+ * players both register.
+ */
+export const BACKSWING_X_MAX = 570;
+/**
+ * The previous sample must be inside this centred band for a backswing to arm.
+ * At address the hands sit near the middle; requiring that stops a hand that
+ * is merely waving or dancing around from being read as a golf swing.
+ */
+export const ARM_X_MIN = 360;
+export const ARM_X_MAX = 640;
+
+const BACKSWING_SPAN = 350;
+
 export interface RecordedSwing {
   readonly samples: readonly SwingSample[];
   readonly impactIndex: number;
@@ -30,6 +48,8 @@ export interface RecordedSwing {
   readonly backswing: number;
   /** Gate speed in image units per second. */
   readonly gateSpeed: number;
+  /** Direction of travel through impact: +1 rightwards, −1 leftwards. */
+  readonly direction: -1 | 1;
 }
 
 const interpolate = (
@@ -50,7 +70,9 @@ const interpolate = (
 export class SwingRecorder {
   private phase: "idle" | "backswing" = "idle";
   private samples: SwingSample[] = [];
-  private minX = BACKSWING_X;
+  /** −1: backswing to the left, +1: to the right. */
+  private side: -1 | 1 = -1;
+  private extreme = GATE_X;
   private previous: SwingSample | undefined;
   private lastSeen = 0;
 
@@ -59,17 +81,24 @@ export class SwingRecorder {
   }
 
   get backswing(): number {
-    return clamp((BACKSWING_X - this.minX) / 350, 0, 1);
+    return clamp(this.depth / BACKSWING_SPAN, 0, 1);
   }
 
   get recent(): readonly SwingSample[] {
     return this.samples;
   }
 
+  private get depth(): number {
+    return this.side === -1
+      ? BACKSWING_X - this.extreme
+      : this.extreme - BACKSWING_X_MAX;
+  }
+
   reset(): void {
     this.phase = "idle";
     this.samples = [];
-    this.minX = BACKSWING_X;
+    this.side = -1;
+    this.extreme = GATE_X;
     this.previous = undefined;
   }
 
@@ -84,39 +113,49 @@ export class SwingRecorder {
     this.lastSeen = sample.t;
 
     if (this.phase === "idle") {
-      if (sample.x >= BACKSWING_X) {
-        this.previous = sample;
-        return undefined;
-      }
+      const previous = this.previous;
+      this.previous = sample;
+      if (previous === undefined) return undefined;
+
+      // Arm only from a deliberate, centred address. A hand that is already far
+      // to one side (dancing, a wave in progress) does not start a swing.
+      const armed = previous.x >= ARM_X_MIN && previous.x <= ARM_X_MAX;
+      const side: -1 | 0 | 1 =
+        sample.x < BACKSWING_X ? -1 : sample.x > BACKSWING_X_MAX ? 1 : 0;
+      if (!armed || side === 0) return undefined;
+
       this.phase = "backswing";
-      this.minX = sample.x;
+      this.side = side;
+      this.extreme = sample.x;
       // Keep the address frame that preceded the backswing so the replay
       // starts from the golfer's stance rather than mid-arc.
-      this.samples =
-        this.previous === undefined
-          ? [{ ...sample }]
-          : [{ ...this.previous }, { ...sample }];
-      this.previous = sample;
+      this.samples = [{ ...previous }, { ...sample }];
       return undefined;
     }
 
-    this.minX = Math.min(this.minX, sample.x);
+    if (this.side === -1) this.extreme = Math.min(this.extreme, sample.x);
+    else this.extreme = Math.max(this.extreme, sample.x);
+
     this.samples.push({ ...sample });
     if (this.samples.length > 40)
       this.samples.splice(0, this.samples.length - 40);
 
     const previous = this.previous;
-    const crossed =
-      previous !== undefined && previous.x < GATE_X && sample.x >= GATE_X;
-
     this.previous = sample;
+    if (previous === undefined) return undefined;
 
+    // Cross back through the gate on either side of the ball.
+    const crossed =
+      this.side === -1
+        ? previous.x < GATE_X && sample.x >= GATE_X
+        : previous.x > GATE_X && sample.x <= GATE_X;
     if (!crossed) return undefined;
 
-    const dx = Math.max(1, sample.x - previous.x);
+    const dxSigned = sample.x - previous.x;
+    const dx = Math.max(1, Math.abs(dxSigned));
     const dy = sample.y - previous.y;
     const dt = Math.max(0.02, (sample.t - previous.t) / 1000);
-    const fraction = clamp((GATE_X - previous.x) / dx, 0, 1);
+    const fraction = clamp((GATE_X - previous.x) / dxSigned, 0, 1);
     const impact: SwingSample = {
       x: GATE_X,
       y: previous.y + dy * fraction,
@@ -124,18 +163,28 @@ export class SwingRecorder {
     };
     this.samples[this.samples.length - 1] = impact;
 
-    const backswing = clamp((BACKSWING_X - this.minX) / 350, 0.15, 1);
+    const backswing = clamp(this.depth / BACKSWING_SPAN, 0.15, 1);
     const gateSpeed = dx / dt;
     const tempo = clamp(gateSpeed / 1400, 0.35, 1.15);
     const power = clamp(backswing * 0.72 + tempo * 0.28, 0.18, 1);
     const pathSlope = clamp(dy / dx, -0.65, 0.65);
 
     // A little follow-through, synthesized because the gate frame is the last
-    // thing the vision model told us about. It is what makes the replay read as
+    // thing the vision model told us about. It continues the hand in the
+    // direction it was already travelling and is what makes the replay read as
     // a golf swing rather than a hand stopping at the ball.
+    const direction: -1 | 1 = this.side === -1 ? 1 : -1;
     const follow = [
-      { x: GATE_X + 115, y: impact.y - 45, t: impact.t + 110 },
-      { x: GATE_X + 205, y: impact.y - 82, t: impact.t + 250 },
+      {
+        x: GATE_X + direction * 115,
+        y: impact.y - 45,
+        t: impact.t + 110,
+      },
+      {
+        x: GATE_X + direction * 205,
+        y: impact.y - 82,
+        t: impact.t + 250,
+      },
     ];
 
     const recorded: RecordedSwing = {
@@ -147,6 +196,7 @@ export class SwingRecorder {
       curve: pathSlope,
       backswing,
       gateSpeed,
+      direction,
     };
 
     this.reset();

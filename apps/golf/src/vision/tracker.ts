@@ -13,12 +13,13 @@
  * mode with the manual Swing button intact.
  */
 
-import { BACKSWING_X, GATE_X, type RecordedSwing } from "@ar-golf/engine";
+import { type RecordedSwing } from "@ar-golf/engine";
 import {
   extractHand,
   simulatedIdleSample,
   type CameraSource,
   type HandSample,
+  type PoseLandmark,
   type VisionDetection,
   type VisionStatus,
   type TrackerStats,
@@ -31,6 +32,7 @@ import {
 } from "../camera/phone-camera";
 import { SwingInput } from "./swing-input";
 import { PoseWorker, type PoseFrame } from "./pose-worker-client";
+import { looksLikeGolfSwing, torsoRotation } from "./swing-filter";
 
 export interface TrackerFrame {
   readonly detection: VisionDetection;
@@ -53,23 +55,6 @@ const SAMPLE_INTERVAL_MS = 80;
 const MAX_TRAIL = 24;
 const MAX_FAILURES = 4;
 const MODEL_FILE = "mediapipe/pose_landmarker_lite.task";
-
-/**
- * Live pose control means a wave can sweep across the same gate as a golf
- * swing. Keep the avatar free to move, but only launch a shot for something
- * that has a real backswing, real horizontal speed, and hands below head
- * height at impact.
- */
-const MIN_SWING_BACKSWING = 0.18;
-const MIN_GATE_SPEED = 450;
-const MIN_IMPACT_Y = 340;
-const MAX_IMPACT_Y = 900;
-
-const looksLikeGolfSwing = (recorded: RecordedSwing): boolean =>
-  recorded.backswing >= MIN_SWING_BACKSWING &&
-  recorded.gateSpeed >= MIN_GATE_SPEED &&
-  recorded.impact.y >= MIN_IMPACT_Y &&
-  recorded.impact.y <= MAX_IMPACT_Y;
 
 const messageFor = (status: VisionStatus): string => {
   switch (status) {
@@ -125,6 +110,7 @@ export class VisionTracker {
   private failures = 0;
   private startedAt = 0;
   private previous: HandSample | undefined;
+  private latestLandmarks: readonly PoseLandmark[] | undefined;
   private readonly resultTimes: number[] = [];
   private readonly latencies: number[] = [];
 
@@ -139,7 +125,11 @@ export class VisionTracker {
         if (this.trail.length > MAX_TRAIL) this.trail.shift();
       },
       onSwing: (recorded) => {
-        if (!looksLikeGolfSwing(recorded)) return;
+        if (
+          !looksLikeGolfSwing(recorded, torsoRotation(this.latestLandmarks))
+        ) {
+          return;
+        }
         this.handlers.onSwing?.(recorded);
       },
     });
@@ -483,6 +473,9 @@ export class VisionTracker {
       landmarks: frame.landmarks,
       inferenceMs: frame.ms,
     };
+    // Publish the pose before feeding the recorder: a completed swing reads
+    // these landmarks to decide whether the torso was turned.
+    this.latestLandmarks = frame.landmarks;
     const hand = extractHand(detection, this.previous);
     if (hand !== undefined) {
       this.previous = hand;
@@ -619,6 +612,7 @@ export class VisionTracker {
     this.worker = undefined;
     this.busy = false;
     this.previous = undefined;
+    this.latestLandmarks = undefined;
     this.input.reset();
     this.resultTimes.length = 0;
     this.latencies.length = 0;

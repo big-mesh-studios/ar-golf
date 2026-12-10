@@ -222,11 +222,26 @@ describe("swing recorder", () => {
     expect(recorder.state).toBe("idle");
   });
 
+  it("records a right-handed swing mirrored across the gate", () => {
+    const recorder = new SwingRecorder();
+    let recorded;
+    // Mirroring the demo turns a left-to-right backswing into a right-to-left
+    // one, exactly like a right-handed player seen in the webcam.
+    for (const sample of demoSwingSamples(0.85, 0.1)) {
+      recorded = recorder.feed({ ...sample, x: 1000 - sample.x }) ?? recorded;
+    }
+    expect(recorded).toBeDefined();
+    expect(recorded!.direction).toBe(-1);
+    expect(recorded!.impact.x).toBe(GATE_X);
+    expect(recorded!.backswing).toBeGreaterThan(0.7);
+    expect(recorder.state).toBe("idle");
+  });
+
   it("ignores a hand that never goes back", () => {
     const recorder = new SwingRecorder();
     let recorded;
     for (let i = 0; i < 20; i++) {
-      recorded = recorder.feed({ x: 600 + i, y: 500, t: i * 100 }) ?? recorded;
+      recorded = recorder.feed({ x: 700 + i, y: 500, t: i * 100 }) ?? recorded;
     }
     expect(recorded).toBeUndefined();
     expect(recorder.state).toBe("idle");
@@ -234,7 +249,8 @@ describe("swing recorder", () => {
 
   it("resets after a long gap", () => {
     const recorder = new SwingRecorder();
-    recorder.feed({ x: 400, y: 500, t: 0 });
+    recorder.feed({ x: 470, y: 500, t: 0 });
+    recorder.feed({ x: 400, y: 500, t: 100 });
     expect(recorder.state).toBe("backswing");
     recorder.tick(2000);
     expect(recorder.state).toBe("idle");

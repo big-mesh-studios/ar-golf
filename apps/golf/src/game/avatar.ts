@@ -1,15 +1,15 @@
 /**
- * A low-poly golfer with a simple articulated rig.
+ * A low-poly golfer posed on a small bone skeleton.
  *
- * The right and left arms, legs and torso can follow MediaPipe pose landmarks
- * live, which lets the avatar wave, practise a backswing, or copy the player at
- * address. A recorded golf swing still takes over the shoulders for its slow
- * motion replay and launch, then live pose control resumes.
+ * The skeleton and its keyframed motions are repurposed from the voxel-rigger
+ * (see `rig/`), so the replay is a real side-on golf swing rather than one
+ * pivot dragged through the legs. Live MediaPipe landmarks still drive the arm,
+ * leg and torso bones directly, which keeps waving and dancing expressive while
+ * a recorded swing takes over for its slow-motion replay.
  *
- * Limbs hang along local −Y and rotate about Z in the avatar's frontal plane;
- * that matches the useful part of a webcam pose far better than a full 3D IK
- * rig, and keeps the thing that must be smooth — the arc through impact — in
- * one place.
+ * Limbs hang along the bones' local −Y and rotate about Z in the avatar's
+ * frontal plane; that matches the useful part of a webcam pose far better than
+ * full 3D IK and keeps the live mapping smooth.
  */
 
 import {
@@ -24,17 +24,28 @@ import {
 import type { Vec3 } from "@ar-golf/engine";
 import type { PoseLandmark } from "@ar-golf/vision";
 import { mapPose, REST_POSE, type GolferPose } from "./pose-map";
+import { Quaternion, Vector3D } from "./rig/math";
+import { poseSkeleton, restTransform } from "./rig/pose";
+import { BONES, golferSkeleton, RIG } from "./rig/skeleton";
+import { golfSwingMotion } from "./rig/swing-motion";
+import type { Transform } from "./rig/transform";
+import type { BoneMotion, Skeleton } from "./rig/types";
 
 const clamp = (value: number, lo: number, hi: number): number =>
   Math.max(lo, Math.min(hi, value));
 
-const UPPER_ARM = 0.34;
-const FOREARM = 0.34;
-const SHOULDER_Y = 0.76;
-const SHOULDER_X = 0.29;
-const HIP_X = 0.17;
 /** Time constant for live-pose smoothing; ~80 ms at 60 FPS. */
 const LIVE_SMOOTHING = 13;
+/** How quickly the resting address posture gives way to a live player. */
+const ADDRESS_BLEND_SPEED = 6;
+/** How long a replay eases back into the live/idle pose afterwards. */
+const SWING_TRANSITION = 0.28;
+
+/** How the club sits in the right hand, relative to that bone. */
+const CLUB_GRIP = Quaternion.fromEuler(Vector3D.create(0.3, 0, -0.7));
+/** Club length and forward lean, in avatar units. */
+const CLUB_LENGTH = 1.05;
+const CLUB_LEAN = 0.22;
 
 const shortestDelta = (from: number, to: number): number => {
   const turn = Math.PI * 2;
@@ -68,40 +79,43 @@ const smoothPose = (
   twist: smoothAngle(current.twist, target.twist, blend),
 });
 
-/** Where a wrist ends up in swing-pivot space after two limb rotations. */
-const wristPoint = (
-  shoulderX: number,
-  shoulderY: number,
-  shoulder: number,
-  elbow: number,
-): { readonly x: number; readonly y: number } => {
-  const elbowX = shoulderX + Math.sin(shoulder) * UPPER_ARM;
-  const elbowY = shoulderY - Math.cos(shoulder) * UPPER_ARM;
-  const forearm = shoulder + elbow;
-  return {
-    x: elbowX + Math.sin(forearm) * FOREARM,
-    y: elbowY - Math.cos(forearm) * FOREARM,
-  };
+/** A copy of `local` turned `share` of the way toward `target`. */
+const blendTransforms = (
+  local: ReadonlyMap<string, Transform>,
+  target: ReadonlyMap<string, Transform>,
+  share: number,
+): Map<string, Transform> => {
+  const blended = new Map<string, Transform>();
+  for (const [id, end] of target) {
+    const start = local.get(id) ?? end;
+    blended.set(id, {
+      position: Vector3D.create(
+        start.position.x + (end.position.x - start.position.x) * share,
+        start.position.y + (end.position.y - start.position.y) * share,
+        start.position.z + (end.position.z - start.position.z) * share,
+      ),
+      rotation: Quaternion.slerp(start.rotation, end.rotation, share),
+      scale: start.scale + (end.scale - start.scale) * share,
+    });
+  }
+  return blended;
 };
 
 export class Golfer {
   readonly root = new Group();
   private readonly body = new Group();
-  private readonly upperBody = new Group();
-  private readonly swingPivot = new Group();
-  private readonly leftShoulder = new Group();
-  private readonly rightShoulder = new Group();
-  private readonly leftElbow = new Group();
-  private readonly rightElbow = new Group();
-  private readonly leftLeg = new Group();
-  private readonly rightLeg = new Group();
-  private readonly leftKnee = new Group();
-  private readonly rightKnee = new Group();
-  private readonly club = new Group();
-  private readonly shirt: MeshLambertMaterial;
+  private readonly skeleton: Skeleton = golferSkeleton();
+  private readonly bones = new Map<string, Group>();
   private readonly geometries: BufferGeometry[] = [];
-  private swingX = 500;
+  private readonly shirt: MeshLambertMaterial;
   private applied: GolferPose = { ...REST_POSE };
+  /** 1 while resting in the address posture, 0 once a live player appears. */
+  private addressBlend = 1;
+  private swingMotion: BoneMotion | undefined;
+  private swingDirection: -1 | 1 = 1;
+  private swingActive = false;
+  private transitionFrom: Map<string, Transform> | undefined;
+  private transition = 0;
 
   constructor(colour: string) {
     const skin = new MeshLambertMaterial({ color: 0xd6a27c });
@@ -120,81 +134,105 @@ export class Golfer {
       return new Mesh(geometry, material);
     };
 
-    // Pelvis and legs. The hip joints sit at the top of the leg groups so the
-    // knees can bend without moving the whole avatar.
-    const hips = mesh(new BoxGeometry(0.6, 0.28, 0.34), trousers);
-    hips.position.y = 0.74;
+    // One Group per bone, wired into the skeleton's parent tree. The body group
+    // carries the idle bob without touching the rig.
+    for (const bone of this.skeleton.bones) {
+      const group = new Group();
+      group.name = bone.id;
+      this.bones.set(bone.id, group);
+    }
+    for (const bone of this.skeleton.bones) {
+      const group = this.bones.get(bone.id)!;
+      const parent =
+        bone.parent === null ? this.body : this.bones.get(bone.parent)!;
+      parent.add(group);
+    }
 
-    const buildLeg = (side: 1 | -1, hip: Group, knee: Group): void => {
-      hip.position.set(HIP_X * side, 0.74, 0);
-      const upper = mesh(new BoxGeometry(0.2, 0.36, 0.24), trousers);
-      upper.position.y = -0.18;
-      hip.add(upper);
-
-      knee.position.set(0, -0.36, 0);
-      const lower = mesh(new BoxGeometry(0.2, 0.32, 0.24), trousers);
-      lower.position.y = -0.16;
-      const shoe = mesh(new BoxGeometry(0.22, 0.11, 0.36), shoes);
-      shoe.position.set(0, -0.32, -0.05);
-      knee.add(lower, shoe);
-      hip.add(knee);
+    const at = (id: string, ...objects: (Mesh | Group)[]): Group => {
+      this.bones.get(id)!.add(...objects);
+      return this.bones.get(id)!;
     };
-    buildLeg(-1, this.leftLeg, this.leftKnee);
-    buildLeg(1, this.rightLeg, this.rightKnee);
 
-    // Upper body pivots at the waist: torso, head, shoulders and club all lean
-    // together, while the legs stay planted.
-    this.upperBody.position.set(0, 0.74, 0);
+    // Pelvis and torso.
+    const hips = mesh(new BoxGeometry(0.6, 0.28, 0.34), trousers);
+    at(BONES.hips, hips);
+
     const torso = mesh(new BoxGeometry(0.72, 0.76, 0.38), this.shirt);
     torso.position.y = 0.42;
+    at(BONES.torso, torso);
+
     const head = mesh(new SphereGeometry(0.205, 12, 10), skin);
-    head.position.y = 1.02;
     const capMesh = mesh(new BoxGeometry(0.34, 0.1, 0.34), cap);
-    capMesh.position.set(0, 1.2, 0.03);
-    this.upperBody.add(torso, head, capMesh);
+    capMesh.position.set(0, 0.18, 0.03);
+    at(BONES.neck, head, capMesh);
 
-    this.swingPivot.position.set(0, SHOULDER_Y, 0);
-    this.upperBody.add(this.swingPivot);
-
+    // Arms.
     const buildArm = (
-      side: 1 | -1,
-      shoulder: Group,
-      elbow: Group,
+      upperArm: string,
+      lowerArm: string,
+      hand: string,
     ): void => {
-      shoulder.position.set(SHOULDER_X * side, 0, 0);
-      const upper = mesh(new BoxGeometry(0.14, UPPER_ARM, 0.16), this.shirt);
-      upper.position.y = -UPPER_ARM / 2;
-      shoulder.add(upper);
+      const upper = mesh(new BoxGeometry(0.14, RIG.upperArm, 0.16), this.shirt);
+      upper.position.y = -RIG.upperArm / 2;
+      at(upperArm, upper);
 
-      elbow.position.set(0, -UPPER_ARM, 0);
-      const lower = mesh(
-        new BoxGeometry(0.13, FOREARM, 0.15),
-        this.shirt,
-      );
-      lower.position.y = -FOREARM / 2;
-      const hand = mesh(new SphereGeometry(0.1, 8, 6), skin);
-      hand.position.y = -(FOREARM + 0.02);
-      elbow.add(lower, hand);
-      shoulder.add(elbow);
-      this.swingPivot.add(shoulder);
+      const lower = mesh(new BoxGeometry(0.13, RIG.lowerArm, 0.15), this.shirt);
+      lower.position.y = -RIG.lowerArm / 2;
+      at(lowerArm, lower);
+
+      const wrist = mesh(new SphereGeometry(0.1, 8, 6), skin);
+      at(hand, wrist);
     };
-    buildArm(-1, this.leftShoulder, this.leftElbow);
-    buildArm(1, this.rightShoulder, this.rightElbow);
+    buildArm(BONES.leftUpperArm, BONES.leftLowerArm, BONES.leftHand);
+    buildArm(BONES.rightUpperArm, BONES.rightLowerArm, BONES.rightHand);
 
-    // The club hangs from the midpoint of the hands and follows their angle.
-    const shaft = mesh(new CylinderGeometry(0.026, 0.026, 0.85, 5), club);
-    shaft.position.set(0, -0.45, -0.13);
-    shaft.rotation.x = 0.18;
+    // Legs.
+    const buildLeg = (
+      upperLeg: string,
+      lowerLeg: string,
+      foot: string,
+    ): void => {
+      const upper = mesh(new BoxGeometry(0.2, RIG.upperLeg, 0.24), trousers);
+      upper.position.y = -RIG.upperLeg / 2;
+      at(upperLeg, upper);
+
+      const lower = mesh(new BoxGeometry(0.2, RIG.lowerLeg, 0.24), trousers);
+      lower.position.y = -RIG.lowerLeg / 2;
+      at(lowerLeg, lower);
+
+      const shoe = mesh(new BoxGeometry(0.22, 0.11, 0.36), shoes);
+      shoe.position.set(0, 0, -0.05);
+      at(foot, shoe);
+    };
+    buildLeg(BONES.leftUpperLeg, BONES.leftLowerLeg, BONES.leftFoot);
+    buildLeg(BONES.rightUpperLeg, BONES.rightLowerLeg, BONES.rightFoot);
+
+    // The club hangs from the right hand and follows it through the whole arc.
+    const clubGroup = new Group();
+    clubGroup.quaternion.set(
+      CLUB_GRIP.x,
+      CLUB_GRIP.y,
+      CLUB_GRIP.z,
+      CLUB_GRIP.w,
+    );
+    const shaft = mesh(
+      new CylinderGeometry(0.032, 0.032, CLUB_LENGTH - 0.08, 5),
+      club,
+    );
+    shaft.position.set(
+      0,
+      -(CLUB_LENGTH - 0.08) / 2,
+      -Math.sin(CLUB_LEAN) * (CLUB_LENGTH - 0.08) * 0.5,
+    );
+    shaft.rotation.x = CLUB_LEAN;
     const headMesh = mesh(new BoxGeometry(0.16, 0.09, 0.32), club);
-    headMesh.position.set(0, -0.92, -0.24);
-    headMesh.rotation.x = 0.18;
-    this.club.add(shaft, headMesh);
-    this.swingPivot.add(this.club);
+    headMesh.position.set(0, -CLUB_LENGTH, -Math.sin(CLUB_LEAN) * CLUB_LENGTH);
+    headMesh.rotation.x = CLUB_LEAN;
+    clubGroup.add(shaft, headMesh);
+    at(BONES.rightHand, clubGroup);
 
-    this.body.add(hips, this.upperBody, this.leftLeg, this.rightLeg);
     this.root.add(this.body);
-    this.applyAngles(this.applied);
-    this.setSwing(500);
+    this.applyLocal(this.idleLocal(0));
   }
 
   setColour(colour: string): void {
@@ -215,16 +253,28 @@ export class Golfer {
   }
 
   /**
-   * The recorded hand x, 0…1000; the gate is 500. This procedural arc is used
-   * for the slow-motion replay of a detected swing.
+   * Drives the slow-motion replay. `progress` runs 0…1 across the recorded
+   * swing; `direction` picks the handedness so a left-handed player's replay is
+   * mirrored rather than swung the wrong way.
    */
-  setSwing(handX: number): void {
-    this.swingX = handX;
-    const normalised = clamp((handX - 500) / 300, -1, 1);
-    this.swingPivot.rotation.x = normalised * 2.05;
-    this.upperBody.rotation.y = normalised * 0.18;
-    this.applied = { ...REST_POSE };
-    this.applyAngles(this.applied);
+  setSwing(progress: number, direction: -1 | 1): void {
+    if (this.swingMotion === undefined || this.swingDirection !== direction) {
+      this.swingDirection = direction;
+      this.swingMotion = golfSwingMotion(this.skeleton, direction);
+    }
+
+    this.swingActive = true;
+    this.transitionFrom = undefined;
+    const time = clamp(progress, 0, 1) * this.swingMotion.duration;
+    this.applyLocal(poseSkeleton(this.skeleton, this.swingMotion, time));
+  }
+
+  /** Hands the rig back to the live/idle pose, easing out of the last replay. */
+  clearSwing(): void {
+    if (!this.swingActive) return;
+    this.swingActive = false;
+    this.transitionFrom = this.currentLocal();
+    this.transition = 0;
   }
 
   /**
@@ -233,62 +283,160 @@ export class Golfer {
    * ~80 ms so 10 Hz landmark updates look smooth at 60 FPS.
    */
   idle(time: number, dt = 1 / 60, pose?: readonly PoseLandmark[]): void {
-    const bob = Math.sin(time * 1.7) * 0.012;
-    this.body.position.y = bob;
+    if (this.swingActive) return;
+
+    const step = Math.min(0.05, Math.max(0.001, dt));
+    this.body.position.y = Math.sin(time * 1.7) * 0.012;
 
     const target = mapPose(pose);
-    const blend =
-      1 - Math.exp(-LIVE_SMOOTHING * Math.min(0.05, Math.max(0.001, dt)));
+    const blend = 1 - Math.exp(-LIVE_SMOOTHING * step);
     this.applied = smoothPose(this.applied, target, blend);
-    this.applyAngles(this.applied);
 
-    this.upperBody.rotation.y = smoothAngle(
-      this.upperBody.rotation.y,
-      this.applied.twist,
-      blend,
+    // The address posture fades out as soon as a real player is visible, so a
+    // wave or dance is mirrored without the resting forward lean.
+    const wanted = pose === undefined ? 1 : 0;
+    this.addressBlend +=
+      (wanted - this.addressBlend) *
+      (1 - Math.exp(-ADDRESS_BLEND_SPEED * step));
+
+    const local = this.idleLocal(time);
+    if (this.transitionFrom === undefined) {
+      this.applyLocal(local);
+      return;
+    }
+
+    this.transition += step;
+    const share = clamp(this.transition / SWING_TRANSITION, 0, 1);
+    const eased = share * share * (3 - 2 * share);
+    this.applyLocal(blendTransforms(this.transitionFrom, local, eased));
+    if (share >= 1) this.transitionFrom = undefined;
+  }
+
+  /** The rest pose with live angles (and a fading address posture) applied. */
+  private idleLocal(time: number): Map<string, Transform> {
+    const local = this.restLocal();
+    const pose = this.applied;
+    const a = this.addressBlend;
+    const sway = Math.sin(time * 1.25) * 0.02 * a;
+
+    this.rotate(local, BONES.torso, 0.24 * a, pose.twist, pose.lean + sway);
+    this.rotate(
+      local,
+      BONES.neck,
+      -0.16 * a,
+      -pose.twist * 0.35,
+      -pose.lean * 0.4,
     );
-    this.swingPivot.rotation.x = smoothAngle(
-      this.swingPivot.rotation.x,
+
+    this.rotate(
+      local,
+      BONES.leftUpperArm,
+      0.4 * a,
       0,
-      blend,
+      pose.leftShoulder + 0.44 * a,
+    );
+    this.rotate(
+      local,
+      BONES.leftLowerArm,
+      -0.22 * a,
+      0,
+      pose.leftElbow + 0.1 * a,
+    );
+    this.rotate(
+      local,
+      BONES.rightUpperArm,
+      0.4 * a,
+      0,
+      pose.rightShoulder - 0.44 * a,
+    );
+    this.rotate(
+      local,
+      BONES.rightLowerArm,
+      -0.22 * a,
+      0,
+      pose.rightElbow - 0.1 * a,
     );
 
-    if (pose === undefined && Math.abs(this.swingX - 500) < 80) {
-      this.swingPivot.rotation.x = Math.sin(time * 1.25) * 0.018;
+    this.rotate(
+      local,
+      BONES.leftUpperLeg,
+      0.12 * a,
+      0,
+      pose.leftHip + 0.04 * a,
+    );
+    this.rotate(local, BONES.leftLowerLeg, -0.24 * a, 0, pose.leftKnee);
+    this.rotate(
+      local,
+      BONES.rightUpperLeg,
+      0.12 * a,
+      0,
+      pose.rightHip - 0.04 * a,
+    );
+    this.rotate(local, BONES.rightLowerLeg, -0.24 * a, 0, pose.rightKnee);
+
+    return local;
+  }
+
+  /** Every bone's parent-space rest transform, fresh so it can be mutated. */
+  private restLocal(): Map<string, Transform> {
+    const local = new Map<string, Transform>();
+    for (const bone of this.skeleton.bones) {
+      local.set(bone.id, restTransform(bone));
+    }
+    return local;
+  }
+
+  private rotate(
+    local: Map<string, Transform>,
+    id: string,
+    x: number,
+    y: number,
+    z: number,
+  ): void {
+    const transform = local.get(id);
+    if (transform === undefined) return;
+    transform.rotation = Quaternion.fromEuler(Vector3D.create(x, y, z));
+  }
+
+  private applyLocal(local: ReadonlyMap<string, Transform>): void {
+    for (const [id, group] of this.bones) {
+      const transform = local.get(id);
+      if (transform === undefined) continue;
+      group.position.set(
+        transform.position.x,
+        transform.position.y,
+        transform.position.z,
+      );
+      group.quaternion.set(
+        transform.rotation.x,
+        transform.rotation.y,
+        transform.rotation.z,
+        transform.rotation.w,
+      );
+      group.scale.set(transform.scale, transform.scale, transform.scale);
     }
   }
 
-  private applyAngles(pose: GolferPose): void {
-    this.leftShoulder.rotation.z = pose.leftShoulder;
-    this.leftElbow.rotation.z = pose.leftElbow;
-    this.rightShoulder.rotation.z = pose.rightShoulder;
-    this.rightElbow.rotation.z = pose.rightElbow;
-    this.leftLeg.rotation.z = pose.leftHip;
-    this.leftKnee.rotation.z = pose.leftKnee;
-    this.rightLeg.rotation.z = pose.rightHip;
-    this.rightKnee.rotation.z = pose.rightKnee;
-    this.upperBody.rotation.z = pose.lean;
-
-    const left = wristPoint(
-      -SHOULDER_X,
-      0,
-      pose.leftShoulder,
-      pose.leftElbow,
-    );
-    const right = wristPoint(
-      SHOULDER_X,
-      0,
-      pose.rightShoulder,
-      pose.rightElbow,
-    );
-    this.club.position.set((left.x + right.x) / 2, (left.y + right.y) / 2, 0);
-    const forearm =
-      (pose.leftShoulder +
-        pose.leftElbow +
-        pose.rightShoulder +
-        pose.rightElbow) /
-      2;
-    this.club.rotation.z = forearm * 0.35;
+  /** The pose currently on screen, read back off the bone groups. */
+  private currentLocal(): Map<string, Transform> {
+    const local = new Map<string, Transform>();
+    for (const [id, group] of this.bones) {
+      local.set(id, {
+        position: Vector3D.create(
+          group.position.x,
+          group.position.y,
+          group.position.z,
+        ),
+        rotation: {
+          x: group.quaternion.x,
+          y: group.quaternion.y,
+          z: group.quaternion.z,
+          w: group.quaternion.w,
+        },
+        scale: group.scale.x,
+      });
+    }
+    return local;
   }
 
   dispose(): void {
