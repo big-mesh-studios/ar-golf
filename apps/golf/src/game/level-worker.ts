@@ -11,6 +11,7 @@ import {
   chunkCount,
   type ChunkMeshData,
 } from "@ar-golf/course";
+import { cutCupHoles } from "./cup-cutter";
 import type { LevelRequest, LevelResponse } from "./level-protocol";
 
 const scope = self as unknown as {
@@ -42,7 +43,8 @@ scope.onmessage = (event: MessageEvent<LevelRequest>): void => {
     for (let chunkZ = 0; chunkZ < counts.z; chunkZ++) {
       for (let chunkX = 0; chunkX < counts.x; chunkX++) {
         for (let lod = 0; lod < course.spec.lodSteps.length; lod++) {
-          chunkMeshes.push(buildChunkMesh(course, chunkX, chunkZ, lod));
+          const mesh = buildChunkMesh(course, chunkX, chunkZ, lod);
+          chunkMeshes.push(lod === 0 ? cutCupHoles(mesh, course) : mesh);
           done += 1;
         }
       }

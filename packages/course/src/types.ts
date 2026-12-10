@@ -160,6 +160,10 @@ export interface ChunkMeshData {
   /** RGBA; alpha carries the surface id so the material can mask fairway stripes. */
   readonly colors: Uint8Array;
   readonly indices: Uint32Array;
+  /** Vertices in `positions` that belong to the visible surface, before the skirts. */
+  readonly mainVertexCount: number;
+  /** Triangles in `indices` that belong to the visible surface, before the skirts. */
+  readonly mainIndexCount: number;
 }
 
 /** Progress from the level worker. */

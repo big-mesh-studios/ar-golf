@@ -3,7 +3,6 @@
 import {
   BufferAttribute,
   BufferGeometry,
-  CircleGeometry,
   Color,
   ConeGeometry,
   CylinderGeometry,
@@ -17,6 +16,7 @@ import {
   Quaternion,
   SphereGeometry,
   Vector3,
+  Side,
   type Scene,
 } from "@random-mesh/rmsl/scene";
 import {
@@ -28,6 +28,7 @@ import {
 import { TerrainMaterial } from "../render/terrain-material";
 import { WaterMaterial } from "../render/water-material";
 import { createBoundary } from "./boundary";
+import { cupLiner } from "./cup";
 
 export interface CourseView {
   readonly group: Group;
@@ -122,16 +123,9 @@ const addFlags = (group: Group, level: BakedLevel): BufferGeometry[] => {
   const geometries: BufferGeometry[] = [];
   const poleGeometry = new CylinderGeometry(0.045, 0.045, 4.2, 5);
   const flagGeometry = new PlaneGeometry(1.15, 0.62);
-  const cupGeometry = new CircleGeometry(0.5, 18);
   const poleMaterial = new MeshBasicMaterial({ color: 0xe8eef0 });
   const flagMaterial = new MeshBasicMaterial({ color: 0xe14b3f });
-  const cupMaterial = new MeshBasicMaterial({ color: 0x101816 });
-  geometries.push(poleGeometry, flagGeometry, cupGeometry);
-
-  const cupQuaternion = new Quaternion().setFromAxisAngle(
-    new Vector3(1, 0, 0),
-    -Math.PI / 2,
-  );
+  geometries.push(poleGeometry, flagGeometry);
 
   for (const hole of level.course.holes) {
     const ground =
@@ -142,20 +136,66 @@ const addFlags = (group: Group, level: BakedLevel): BufferGeometry[] => {
       ] ?? 0;
 
     const pole = new Mesh(poleGeometry, poleMaterial);
-    pole.position.set(hole.pin.x, ground + 2.1, hole.pin.z);
+    // The pole is planted in the real cup, not floating over the grass.
+    pole.position.set(hole.pin.x, ground + 1.7, hole.pin.z);
     group.add(pole);
 
     const flag = new Mesh(flagGeometry, flagMaterial);
-    flag.position.set(hole.pin.x + 0.6, ground + 3.55, hole.pin.z);
+    flag.position.set(hole.pin.x + 0.6, ground + 3.15, hole.pin.z);
     group.add(flag);
-
-    const cup = new Mesh(cupGeometry, cupMaterial);
-    cup.position.set(hole.pin.x, ground + 0.03, hole.pin.z);
-    cup.quaternion.copy(cupQuaternion);
-    group.add(cup);
   }
 
   return geometries;
+};
+
+/**
+ * A unit pond mesh: flat water to the baked shoreline, then a lip that dives
+ * below the bank. The bank is opaque and the lip is buried, so the rim
+ * intersects the ground instead of ending in a seam.
+ */
+const POND_SEGMENTS = 48;
+const pondGeometry = (): BufferGeometry => {
+  const positions: number[] = [0, 0, 0];
+  const normals: number[] = [0, 1, 0];
+  const indices: number[] = [];
+  const rings = [
+    { radius: 0.99, y: 0 },
+    { radius: 1.2, y: -2.6 },
+  ];
+
+  for (const ring of rings) {
+    for (let i = 0; i < POND_SEGMENTS; i++) {
+      const angle = (i / POND_SEGMENTS) * Math.PI * 2;
+      positions.push(
+        Math.cos(angle) * ring.radius,
+        ring.y,
+        Math.sin(angle) * ring.radius,
+      );
+      normals.push(0, 1, 0);
+    }
+  }
+
+  for (let i = 0; i < POND_SEGMENTS; i++) {
+    const next = (i + 1) % POND_SEGMENTS;
+    const a = 1 + i;
+    const an = 1 + next;
+    const b = 1 + POND_SEGMENTS + i;
+    const bn = 1 + POND_SEGMENTS + next;
+    indices.push(0, a, an);
+    indices.push(a, b, an, an, b, bn);
+  }
+
+  const geometry = new BufferGeometry();
+  geometry.setAttribute(
+    "position",
+    new BufferAttribute(new Float32Array(positions), 3, false, "vertex"),
+  );
+  geometry.setAttribute(
+    "normal",
+    new BufferAttribute(new Float32Array(normals), 3, false, "vertex"),
+  );
+  geometry.setIndex(new BufferAttribute(new Uint32Array(indices), 1));
+  return geometry;
 };
 
 export const createCourseView = (
@@ -194,14 +234,14 @@ export const createCourseView = (
     meshes: entry.meshes,
   }));
 
-  // Pond discs sit at their baked water level, scaled to the ellipse.
+  // Pond water: flat to the shoreline, with the outer lip buried under the
+  // bank so the rim intersects the ground instead of floating on it.
+  const pondMeshGeometry = pondGeometry();
+  disposables.push(pondMeshGeometry);
   for (const pond of level.course.ponds) {
-    const geometry = new CircleGeometry(1, 40);
-    disposables.push(geometry);
-    const mesh = new Mesh(geometry, water);
+    const mesh = new Mesh(pondMeshGeometry, water);
     mesh.position.set(pond.x, pond.waterY, pond.z);
-    mesh.scale.set(pond.rx, pond.rz, 1);
-    mesh.quaternion.setFromAxisAngle(new Vector3(1, 0, 0), -Math.PI / 2);
+    mesh.scale.set(pond.rx, 1, pond.rz);
     mesh.name = "pond";
     group.add(mesh);
   }
@@ -212,6 +252,26 @@ export const createCourseView = (
   disposables.push(...boundary.geometries);
   const flagGeometries = addFlags(group, level);
   disposables.push(...flagGeometries);
+
+  const cupMaterial = new MeshLambertMaterial({ color: 0x241d16 });
+  cupMaterial.side = Side.DoubleSide;
+  for (const hole of level.course.holes) {
+    const cup = cupLiner(level.course, hole.pin);
+    const geometry = new BufferGeometry();
+    geometry.setAttribute(
+      "position",
+      new BufferAttribute(cup.positions, 3, false, "vertex"),
+    );
+    geometry.setAttribute(
+      "normal",
+      new BufferAttribute(cup.normals, 3, false, "vertex"),
+    );
+    geometry.setIndex(new BufferAttribute(cup.indices, 1));
+    disposables.push(geometry);
+    const mesh = new Mesh(geometry, cupMaterial);
+    mesh.name = "cup";
+    group.add(mesh);
+  }
 
   // Tee markers: two small pale discs on either side of each tee.
   const markerGeometry = new SphereGeometry(0.28, 8, 6);

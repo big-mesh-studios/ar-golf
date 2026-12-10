@@ -53,12 +53,18 @@ importers:
       '@ar-golf/vision':
         specifier: workspace:*
         version: link:../../packages/vision
+      '@dimforge/rapier3d-deterministic':
+        specifier: 0.21.0
+        version: 0.21.0
       '@mediapipe/tasks-vision':
         specifier: ^1.3.0
         version: 1.3.0
       '@random-mesh/rmsl':
         specifier: 'catalog:'
         version: 1.17.0(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2))
+      '@random-mesh/rmsl-bvh-csg':
+        specifier: 0.0.1
+        version: 0.0.1(@random-mesh/rmsl@1.17.0(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)))
       '@solidjs/web':
         specifier: 'catalog:'
         version: 2.0.0-beta.29(solid-js@2.0.0-beta.29)
@@ -195,6 +201,9 @@ packages:
   '@babel/types@7.29.17':
     resolution: {integrity: sha512-kzo3lZUbI0gARA4QvhmOTH/aws2SrZ880ECQRIjPPSrdfBM0bZCkj1U7UN2fB0GNeXayqCiLVXa2+1jAhn377Q==}
     engines: {node: '>=6.9.0'}
+
+  '@dimforge/rapier3d-deterministic@0.21.0':
+    resolution: {integrity: sha512-ITZuCbM1hg4B1RXisactr9vQ+GU8UeuHQYXiv20itjt8aihV/lXhdkHqFJoloZJFyuY23gurCedICdWOMGguDw==}
 
   '@dom-expressions/babel-plugin-jsx@0.50.0-next.34':
     resolution: {integrity: sha512-mcH1h/FgNkf9jatVCuU/tE9PUGRxQfT3862GXh+IbCcH9PKEbxQKoA3GsKpixsOmLVkbcW2auJxKIV8u8WacOw==}
@@ -378,6 +387,16 @@ packages:
 
   '@oxc-project/types@0.160.0':
     resolution: {integrity: sha512-gw4k9syEmnckbOgw2A2FU1TBDdX9hfwV9jEn/uio65pguPzwWiXQS3OIJDMEhv9m06tj9XiEe6RoD0YA+LgreA==}
+
+  '@random-mesh/rmsl-bvh-csg@0.0.1':
+    resolution: {integrity: sha512-Pfe1vT1f2cgkLDQP1fgUtafE3oCIJLvSwsZpxbKYNfnpNrEcx6qt2/LJL4LHE1xuHhLrKrvqCpE4/0h9M56jyg==}
+    peerDependencies:
+      '@random-mesh/rmsl': '>=1.17.0'
+
+  '@random-mesh/rmsl-bvh@0.0.1':
+    resolution: {integrity: sha512-9Wv0NTmyoMJJw89X44xZBHCNnU2OLkUxJ4Ww87O9SIFD1mLYmWBo3vF6SsT0clzuUXUH2DKVFbgpX2zJ8Cvk+Q==}
+    peerDependencies:
+      '@random-mesh/rmsl': '>=1.17.0'
 
   '@random-mesh/rmsl@1.17.0':
     resolution: {integrity: sha512-91PpR+44hg8aQ6oVGCze+cchN8OL2+ew6mQ8dw6VFODtKKSPnLOPbIpBEl/pbs6TeuN3BfFPXRgd+puqbNBqQw==}
@@ -1100,6 +1119,8 @@ snapshots:
       '@babel/helper-string-parser': 7.29.17
       '@babel/helper-validator-identifier': 7.29.17
 
+  '@dimforge/rapier3d-deterministic@0.21.0': {}
+
   '@dom-expressions/babel-plugin-jsx@0.50.0-next.34(@babel/core@7.29.17)':
     dependencies:
       '@babel/core': 7.29.17
@@ -1210,6 +1231,15 @@ snapshots:
   '@mediapipe/tasks-vision@1.3.0': {}
 
   '@oxc-project/types@0.160.0': {}
+
+  '@random-mesh/rmsl-bvh-csg@0.0.1(@random-mesh/rmsl@1.17.0(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)))':
+    dependencies:
+      '@random-mesh/rmsl': 1.17.0(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2))
+      '@random-mesh/rmsl-bvh': 0.0.1(@random-mesh/rmsl@1.17.0(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)))
+
+  '@random-mesh/rmsl-bvh@0.0.1(@random-mesh/rmsl@1.17.0(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)))':
+    dependencies:
+      '@random-mesh/rmsl': 1.17.0(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2))
 
   '@random-mesh/rmsl@1.17.0(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2))':
     dependencies:

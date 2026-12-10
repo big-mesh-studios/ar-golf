@@ -131,6 +131,9 @@ export const buildChunkMesh = (
     Array.from({ length: nv }, (_, iz): [number, number] => [0, iz]).reverse(),
   ];
 
+  const mainVertexCount = positions.length / 3;
+  const mainIndexCount = indices.length;
+
   for (const edge of edges) {
     const main: number[] = [];
     const skirt: number[] = [];
@@ -171,5 +174,7 @@ export const buildChunkMesh = (
     normals: new Float32Array(normals),
     colors: new Uint8Array(colors),
     indices: new Uint32Array(indices),
+    mainVertexCount,
+    mainIndexCount,
   };
 };
