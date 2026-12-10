@@ -62,10 +62,6 @@ const ADDRESS: FramePose = {
   [BONES.hips]: [0, 0, 0],
   [BONES.torso]: [0.24, 0, 0],
   [BONES.neck]: [-0.16, 0, 0],
-  [BONES.leftUpperArm]: [0.4, 0, 0.44],
-  [BONES.leftLowerArm]: [-0.22, 0, 0.1],
-  [BONES.rightUpperArm]: [0.4, 0, -0.44],
-  [BONES.rightLowerArm]: [-0.22, 0, -0.1],
   [BONES.leftUpperLeg]: [0.12, 0, 0.04],
   [BONES.leftLowerLeg]: [-0.24, 0, 0],
   [BONES.rightUpperLeg]: [0.12, 0, -0.04],
@@ -78,10 +74,6 @@ const TAKEAWAY: FramePose = {
   [BONES.hips]: [0, -0.08, 0],
   [BONES.torso]: [0.22, -0.18, 0.03],
   [BONES.neck]: [-0.14, 0.1, 0],
-  [BONES.leftUpperArm]: [0.14, 0, 0.46],
-  [BONES.leftLowerArm]: [-0.34, 0, 0.1],
-  [BONES.rightUpperArm]: [0.02, 0, -0.38],
-  [BONES.rightLowerArm]: [-0.38, 0, -0.04],
 };
 
 /** Top of the backswing: hands high over the trail shoulder, chest turned. */
@@ -90,10 +82,6 @@ const TOP: FramePose = {
   [BONES.hips]: [0, -0.22, 0],
   [BONES.torso]: [0.18, -0.62, 0.08],
   [BONES.neck]: [-0.1, 0.34, -0.04],
-  [BONES.leftUpperArm]: [-1.45, 0.1, 0.95],
-  [BONES.leftLowerArm]: [-1.05, 0, 0.2],
-  [BONES.rightUpperArm]: [-1.7, 0, 0.9],
-  [BONES.rightLowerArm]: [-1.0, 0, 0.2],
   [BONES.leftUpperLeg]: [0.05, 0, 0.06],
   [BONES.leftLowerLeg]: [-0.34, 0, 0],
   [BONES.rightUpperLeg]: [0.16, 0, -0.08],
@@ -106,10 +94,6 @@ const DOWNSWING: FramePose = {
   [BONES.hips]: [0, -0.05, 0],
   [BONES.torso]: [0.28, -0.1, 0.02],
   [BONES.neck]: [-0.18, 0.06, 0],
-  [BONES.leftUpperArm]: [-0.3, 0, 0.3],
-  [BONES.leftLowerArm]: [-0.55, 0, 0.08],
-  [BONES.rightUpperArm]: [-0.55, 0, 0.1],
-  [BONES.rightLowerArm]: [-0.65, 0, 0.04],
   [BONES.leftUpperLeg]: [0.14, 0, 0.04],
   [BONES.leftLowerLeg]: [-0.28, 0, 0],
   [BONES.rightUpperLeg]: [0.1, 0, -0.04],
@@ -122,10 +106,6 @@ const IMPACT: FramePose = {
   [BONES.hips]: [0, 0.1, 0],
   [BONES.torso]: [0.3, 0.16, -0.02],
   [BONES.neck]: [-0.2, -0.08, 0],
-  [BONES.leftUpperArm]: [0.55, 0, 0.1],
-  [BONES.leftLowerArm]: [-0.1, 0, 0.02],
-  [BONES.rightUpperArm]: [0.5, 0, -0.12],
-  [BONES.rightLowerArm]: [-0.08, 0, -0.02],
   [BONES.leftUpperLeg]: [0.16, 0, 0.02],
   [BONES.leftLowerLeg]: [-0.18, 0, 0],
   [BONES.rightUpperLeg]: [0.08, 0, -0.02],
@@ -138,10 +118,6 @@ const FOLLOW: FramePose = {
   [BONES.hips]: [0, 0.32, 0],
   [BONES.torso]: [0.16, 0.55, -0.08],
   [BONES.neck]: [-0.1, -0.28, 0.03],
-  [BONES.leftUpperArm]: [1.15, 0, -0.3],
-  [BONES.leftLowerArm]: [-0.4, 0, -0.05],
-  [BONES.rightUpperArm]: [1.3, 0, -0.42],
-  [BONES.rightLowerArm]: [-0.3, 0, -0.05],
   [BONES.leftUpperLeg]: [0.08, 0, 0.02],
   [BONES.leftLowerLeg]: [-0.14, 0, 0],
   [BONES.rightUpperLeg]: [0.02, 0, -0.02],
@@ -154,10 +130,6 @@ const FINISH: FramePose = {
   [BONES.hips]: [0, 0.42, 0],
   [BONES.torso]: [0.02, 0.82, -0.12],
   [BONES.neck]: [0, -0.4, 0.05],
-  [BONES.leftUpperArm]: [1.65, 0, -0.35],
-  [BONES.leftLowerArm]: [-0.85, 0, -0.08],
-  [BONES.rightUpperArm]: [1.8, 0, -0.55],
-  [BONES.rightLowerArm]: [-0.9, 0, -0.08],
   [BONES.leftUpperLeg]: [0.04, 0, 0.01],
   [BONES.leftLowerLeg]: [-0.08, 0, 0],
   [BONES.rightUpperLeg]: [0, 0, -0.01],
@@ -173,6 +145,96 @@ const FRAMES: Frame[] = [
   { at: 0.9, ease: "in-out", pose: FOLLOW },
   { at: 1, ease: "linear", pose: FINISH },
 ];
+
+/** Where the ball sits in a right-handed address, in the avatar's own space. */
+export const BALL_LOCAL = Vector3D.create(-0.52, 0.16, -0.95);
+
+/** The ball in the stance of a player who swings from `direction`. */
+export function ballLocal(direction: -1 | 1): Vector3D {
+  return Vector3D.create(BALL_LOCAL.x * direction, BALL_LOCAL.y, BALL_LOCAL.z);
+}
+
+interface TargetKey {
+  readonly at: number;
+  readonly p: Vector3D;
+}
+
+/**
+ * The right hand's grip throughout the swing: address and impact down in front
+ * of the ball, a takeaway that stays in front of the hips, hands high over the
+ * trail shoulder, then down in front of the chest and up over the lead
+ * shoulder.
+ */
+const HAND_TARGETS: readonly TargetKey[] = [
+  { at: 0, p: Vector3D.create(0, 1.02, -0.34) },
+  { at: 0.14, p: Vector3D.create(0.03, 1.08, -0.42) },
+  { at: 0.3, p: Vector3D.create(0.22, 1.34, -0.36) },
+  { at: 0.4, p: Vector3D.create(0.3, 1.6, -0.18) },
+  { at: 0.54, p: Vector3D.create(0.3, 1.78, 0.1) },
+  { at: 0.63, p: Vector3D.create(0.2, 1.42, -0.42) },
+  { at: 0.7, p: Vector3D.create(0.05, 1.12, -0.42) },
+  { at: IMPACT_FRACTION, p: Vector3D.create(0, 1.02, -0.34) },
+  { at: 0.9, p: Vector3D.create(-0.3, 1.45, -0.25) },
+  { at: 1, p: Vector3D.create(-0.25, 1.68, -0.3) },
+];
+
+/**
+ * Where the club head travels: on the ball at address, back and up over the
+ * trail shoulder, down outside the shoulder, through the ball, and up over the
+ * lead shoulder. Keeping the head path outside the torso is what stops the
+ * shaft cutting through the body.
+ */
+const CLUB_HEAD_TARGETS: readonly TargetKey[] = [
+  { at: 0, p: BALL_LOCAL },
+  { at: 0.14, p: Vector3D.create(0.8, 0.15, -0.5) },
+  { at: 0.3, p: Vector3D.create(1.0, 1.1, 0.2) },
+  { at: 0.54, p: Vector3D.create(0.85, 2.55, 1.05) },
+  { at: 0.62, p: Vector3D.create(1.1, 0.8, -0.2) },
+  { at: 0.7, p: Vector3D.create(-0.25, 0.5, -1.05) },
+  { at: IMPACT_FRACTION, p: BALL_LOCAL },
+  { at: 0.9, p: Vector3D.create(-0.95, 2.2, 0.45) },
+  { at: 1, p: Vector3D.create(-0.9, 2.4, 0.65) },
+];
+
+/** The pose's share of the way from one target to the next, eased like the bones. */
+const sampleTarget = (
+  keys: readonly TargetKey[],
+  fraction: number,
+  direction: -1 | 1,
+): Vector3D => {
+  const f = clamp01(fraction);
+  let before = keys[0]!;
+  for (const key of keys) {
+    if (key.at <= f) {
+      before = key;
+      continue;
+    }
+    const share = (f - before.at) / (key.at - before.at);
+    const eased = share * share * (3 - 2 * share);
+    return Vector3D.create(
+      (before.p.x + (key.p.x - before.p.x) * eased) * direction,
+      before.p.y + (key.p.y - before.p.y) * eased,
+      before.p.z + (key.p.z - before.p.z) * eased,
+    );
+  }
+  return Vector3D.create(before.p.x * direction, before.p.y, before.p.z);
+};
+
+/** Where the hands should be at `fraction` of the swing. */
+export function handTargetAt(
+  fraction: number,
+  direction: -1 | 1 = 1,
+): Vector3D {
+  return sampleTarget(HAND_TARGETS, fraction, direction);
+}
+
+/** Where the club head should be aimed at `fraction` of the swing. */
+export function clubHeadTargetAt(
+  fraction: number,
+  direction: -1 | 1 = 1,
+): Vector3D {
+  return sampleTarget(CLUB_HEAD_TARGETS, fraction, direction);
+}
 
 /** `id` with its left/right side swapped. */
 function mirrorBone(id: string): string {

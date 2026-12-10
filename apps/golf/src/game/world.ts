@@ -84,6 +84,8 @@ export class GolfWorld {
   private mode: Mode = "aim";
   private club: ClubId = "driver";
   private aim = 0;
+  /** The handedness of the last recorded swing, which sets the ball's side. */
+  private lastDirection: -1 | 1 = 1;
   private clock = 0;
   private lastFrame = 0;
   private lastHud = 0;
@@ -210,6 +212,9 @@ export class GolfWorld {
   playSwing(recorded: RecordedSwing): boolean {
     if (!this.canSwing) return false;
     this.mode = "swing";
+    this.lastDirection = recorded.direction;
+    const ball = this.round.balls[this.round.active]!;
+    this.golfer.place(ball, this.aim, this.lastDirection);
     this.playback = {
       playback: new SwingPlayback(recorded, 2400),
       startedAt: this.clock,
@@ -447,7 +452,7 @@ export class GolfWorld {
     this.aim = Math.atan2(pin.x - ball.x, -(pin.z - ball.z));
     this.ball.position.set(ball.x, ball.y, ball.z);
     this.golfer.setColour(this.round.currentPlayer.colour);
-    this.golfer.place(ball, this.aim);
+    this.golfer.place(ball, this.aim, this.lastDirection);
     this.golfer.clearSwing();
     this.cameraRig.address(ball, this.aim);
     this.updateAimLine();

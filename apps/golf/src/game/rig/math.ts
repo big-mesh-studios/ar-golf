@@ -43,6 +43,30 @@ export const Vector3D = {
     return out;
   },
 
+  subtract(
+    a: Vector3D,
+    b: Vector3D,
+    out: Vector3D = Vector3D.create(),
+  ): Vector3D {
+    out.x = a.x - b.x;
+    out.y = a.y - b.y;
+    out.z = a.z - b.z;
+    return out;
+  },
+
+  dot(a: Vector3D, b: Vector3D): number {
+    return a.x * b.x + a.y * b.y + a.z * b.z;
+  },
+
+  /** `value` scaled to unit length; a zero vector stays zero. */
+  normalize(value: Vector3D, out: Vector3D = Vector3D.create()): Vector3D {
+    const length = Math.hypot(value.x, value.y, value.z) || 1;
+    out.x = value.x / length;
+    out.y = value.y / length;
+    out.z = value.z / length;
+    return out;
+  },
+
   length(value: Vector3D): number {
     return Math.hypot(value.x, value.y, value.z);
   },
@@ -131,6 +155,34 @@ export const Quaternion = {
     out.z = (axis.z / length) * sin;
     out.w = Math.cos(half);
     return out;
+  },
+
+  /** The shortest turn that carries the unit vector `from` onto `to`. */
+  fromUnitVectors(
+    from: Vector3D,
+    to: Vector3D,
+    out: Quaternion = Quaternion.create(),
+  ): Quaternion {
+    const dot = Vector3D.dot(from, to);
+    if (dot < -0.999999) {
+      // Half a turn: any axis perpendicular to `from` works. Pick the one
+      // with the smallest component so the cross product is well conditioned.
+      const axis =
+        Math.abs(from.x) < Math.abs(from.z)
+          ? Vector3D.create(-from.y, from.x, 0)
+          : Vector3D.create(0, -from.z, from.y);
+      const length = Vector3D.length(axis) || 1;
+      out.x = axis.x / length;
+      out.y = axis.y / length;
+      out.z = axis.z / length;
+      out.w = 0;
+      return out;
+    }
+    out.x = from.y * to.z - from.z * to.y;
+    out.y = from.z * to.x - from.x * to.z;
+    out.z = from.x * to.y - from.y * to.x;
+    out.w = 1 + dot;
+    return Quaternion.normalize(out, out);
   },
 
   /**

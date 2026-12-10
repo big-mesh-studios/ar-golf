@@ -24,11 +24,23 @@ import {
 import type { Vec3 } from "@ar-golf/engine";
 import type { PoseLandmark } from "@ar-golf/vision";
 import { mapPose, REST_POSE, type GolferPose } from "./pose-map";
+import { applyArmIk } from "./rig/arm-ik";
+import {
+  CLUB_GRIP,
+  CLUB_LEAN,
+  CLUB_LENGTH,
+  clubRotationToward,
+} from "./rig/club";
 import { Quaternion, Vector3D } from "./rig/math";
 import { poseSkeleton, restTransform } from "./rig/pose";
-import { BONES, golferSkeleton, RIG } from "./rig/skeleton";
-import { golfSwingMotion } from "./rig/swing-motion";
-import type { Transform } from "./rig/transform";
+import { BONES, boneParents, golferSkeleton, RIG } from "./rig/skeleton";
+import {
+  ballLocal,
+  clubHeadTargetAt,
+  golfSwingMotion,
+  handTargetAt,
+} from "./rig/swing-motion";
+import { worldTransforms, type Transform } from "./rig/transform";
 import type { BoneMotion, Skeleton } from "./rig/types";
 
 const clamp = (value: number, lo: number, hi: number): number =>
@@ -40,12 +52,6 @@ const LIVE_SMOOTHING = 13;
 const ADDRESS_BLEND_SPEED = 6;
 /** How long a replay eases back into the live/idle pose afterwards. */
 const SWING_TRANSITION = 0.28;
-
-/** How the club sits in the right hand, relative to that bone. */
-const CLUB_GRIP = Quaternion.fromEuler(Vector3D.create(0.3, 0, -0.7));
-/** Club length and forward lean, in avatar units. */
-const CLUB_LENGTH = 1.05;
-const CLUB_LEAN = 0.22;
 
 const shortestDelta = (from: number, to: number): number => {
   const turn = Math.PI * 2;
@@ -105,16 +111,21 @@ export class Golfer {
   readonly root = new Group();
   private readonly body = new Group();
   private readonly skeleton: Skeleton = golferSkeleton();
+  private readonly parents = boneParents(this.skeleton);
   private readonly bones = new Map<string, Group>();
   private readonly geometries: BufferGeometry[] = [];
   private readonly shirt: MeshLambertMaterial;
+  private readonly clubGroup = new Group();
   private applied: GolferPose = { ...REST_POSE };
+  /** The ball in the avatar's own space, for resting the club on at address. */
+  private ball = ballLocal(1);
   /** 1 while resting in the address posture, 0 once a live player appears. */
   private addressBlend = 1;
   private swingMotion: BoneMotion | undefined;
   private swingDirection: -1 | 1 = 1;
   private swingActive = false;
   private transitionFrom: Map<string, Transform> | undefined;
+  private clubTransitionFrom: Quaternion | undefined;
   private transition = 0;
 
   constructor(colour: string) {
@@ -208,8 +219,9 @@ export class Golfer {
     buildLeg(BONES.rightUpperLeg, BONES.rightLowerLeg, BONES.rightFoot);
 
     // The club hangs from the right hand and follows it through the whole arc.
-    const clubGroup = new Group();
-    clubGroup.quaternion.set(
+    // Its local turn is rewritten on each replay frame so the head can follow
+    // the authored path; a fixed grip keeps a live player's waving natural.
+    this.clubGroup.quaternion.set(
       CLUB_GRIP.x,
       CLUB_GRIP.y,
       CLUB_GRIP.z,
@@ -228,26 +240,29 @@ export class Golfer {
     const headMesh = mesh(new BoxGeometry(0.16, 0.09, 0.32), club);
     headMesh.position.set(0, -CLUB_LENGTH, -Math.sin(CLUB_LEAN) * CLUB_LENGTH);
     headMesh.rotation.x = CLUB_LEAN;
-    clubGroup.add(shaft, headMesh);
-    at(BONES.rightHand, clubGroup);
+    this.clubGroup.add(shaft, headMesh);
+    at(BONES.rightHand, this.clubGroup);
 
     this.root.add(this.body);
-    this.applyLocal(this.idleLocal(0));
+    const idle = this.idleLocal(0);
+    this.applyLocal(idle);
+    this.setClub(this.idleClubLocal(idle));
   }
 
   setColour(colour: string): void {
     this.shirt.color.setStyle(colour);
   }
 
-  place(ball: Vec3, aim: number): void {
+  place(ball: Vec3, aim: number, side: -1 | 1 = 1): void {
     const forwardX = Math.sin(aim);
     const forwardZ = -Math.cos(aim);
     const rightX = Math.cos(aim);
     const rightZ = Math.sin(aim);
+    this.ball = ballLocal(side);
     this.root.position.set(
-      ball.x - forwardX * 0.95 + rightX * 0.52,
+      ball.x - forwardX * 0.95 + rightX * 0.52 * side,
       ball.y - 0.16,
-      ball.z - forwardZ * 0.95 + rightZ * 0.52,
+      ball.z - forwardZ * 0.95 + rightZ * 0.52 * side,
     );
     this.root.rotation.y = -aim;
   }
@@ -265,8 +280,19 @@ export class Golfer {
 
     this.swingActive = true;
     this.transitionFrom = undefined;
-    const time = clamp(progress, 0, 1) * this.swingMotion.duration;
-    this.applyLocal(poseSkeleton(this.skeleton, this.swingMotion, time));
+    this.clubTransitionFrom = undefined;
+    const fraction = clamp(progress, 0, 1);
+    const time = fraction * this.swingMotion.duration;
+    const local = poseSkeleton(this.skeleton, this.swingMotion, time);
+    applyArmIk(local, this.parents, handTargetAt(fraction, direction));
+    this.applyLocal(local);
+
+    const hand = this.rightHandTransform(local);
+    if (hand !== undefined) {
+      this.setClub(
+        this.localClubRotation(hand, clubHeadTargetAt(fraction, direction)),
+      );
+    }
   }
 
   /** Hands the rig back to the live/idle pose, easing out of the last replay. */
@@ -274,6 +300,7 @@ export class Golfer {
     if (!this.swingActive) return;
     this.swingActive = false;
     this.transitionFrom = this.currentLocal();
+    this.clubTransitionFrom = this.currentClub();
     this.transition = 0;
   }
 
@@ -302,14 +329,81 @@ export class Golfer {
     const local = this.idleLocal(time);
     if (this.transitionFrom === undefined) {
       this.applyLocal(local);
+      this.applyIdleClub(local);
       return;
     }
 
     this.transition += step;
     const share = clamp(this.transition / SWING_TRANSITION, 0, 1);
     const eased = share * share * (3 - 2 * share);
-    this.applyLocal(blendTransforms(this.transitionFrom, local, eased));
-    if (share >= 1) this.transitionFrom = undefined;
+    const blended = blendTransforms(this.transitionFrom, local, eased);
+    this.applyLocal(blended);
+    this.applyIdleClub(blended, eased);
+    if (share >= 1) {
+      this.transitionFrom = undefined;
+      this.clubTransitionFrom = undefined;
+    }
+  }
+
+  /** Aims the club at the ball while resting, and blends back after a replay. */
+  private applyIdleClub(
+    local: ReadonlyMap<string, Transform>,
+    share = 1,
+  ): void {
+    const target = this.idleClubLocal(local);
+    const club =
+      this.clubTransitionFrom === undefined
+        ? target
+        : Quaternion.slerp(this.clubTransitionFrom, target, share);
+    this.setClub(club);
+  }
+
+  /**
+   * The club's local turn in the idle pose. A live player keeps the fixed grip,
+   * while the resting address turns the club toward the ball so its head sits
+   * beside the tee rather than floating in the air.
+   */
+  private idleClubLocal(local: ReadonlyMap<string, Transform>): Quaternion {
+    const hand = this.rightHandTransform(local);
+    if (hand === undefined) return CLUB_GRIP;
+    return Quaternion.slerp(
+      CLUB_GRIP,
+      this.localClubRotation(hand, this.ball),
+      this.addressBlend,
+    );
+  }
+
+  /** The right hand's transform in the avatar's own space. */
+  private rightHandTransform(
+    local: ReadonlyMap<string, Transform>,
+  ): Transform | undefined {
+    return worldTransforms(this.parents, local).get(BONES.rightHand);
+  }
+
+  /** The club-group turn that aims the shaft from `hand` at `target`. */
+  private localClubRotation(hand: Transform, target: Vector3D): Quaternion {
+    return Quaternion.multiply(
+      Quaternion.conjugate(hand.rotation),
+      clubRotationToward(hand.position, target),
+    );
+  }
+
+  private setClub(rotation: Quaternion): void {
+    this.clubGroup.quaternion.set(
+      rotation.x,
+      rotation.y,
+      rotation.z,
+      rotation.w,
+    );
+  }
+
+  private currentClub(): Quaternion {
+    return {
+      x: this.clubGroup.quaternion.x,
+      y: this.clubGroup.quaternion.y,
+      z: this.clubGroup.quaternion.z,
+      w: this.clubGroup.quaternion.w,
+    };
   }
 
   /** The rest pose with live angles (and a fading address posture) applied. */

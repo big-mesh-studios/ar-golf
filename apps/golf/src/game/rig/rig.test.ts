@@ -34,12 +34,18 @@ describe("golfSwingMotion", () => {
   it("keeps every bone's rest offset in its keys", () => {
     const skeleton = golferSkeleton();
     const motion = golfSwingMotion(skeleton, 1);
-    const lower = motion.tracks.find(
-      (track) => track.bone === BONES.rightLowerArm,
+    const rest = new Map(
+      skeleton.bones.map((bone) => [bone.id, restTransform(bone)]),
     );
-    expect(lower).toBeDefined();
-    for (const key of lower!.keys) {
-      expect(key.position.y).toBeCloseTo(-0.34, 6);
+    expect(motion.tracks.length).toBeGreaterThan(0);
+    for (const track of motion.tracks) {
+      const boneRest = rest.get(track.bone);
+      expect(boneRest).toBeDefined();
+      for (const key of track.keys) {
+        expect(key.position.x).toBeCloseTo(boneRest!.position.x, 6);
+        expect(key.position.y).toBeCloseTo(boneRest!.position.y, 6);
+        expect(key.position.z).toBeCloseTo(boneRest!.position.z, 6);
+      }
     }
   });
 
@@ -54,8 +60,8 @@ describe("golfSwingMotion", () => {
       SWING_DURATION * IMPACT_FRACTION,
     );
 
-    expect(address.get(BONES.rightUpperArm)!.rotation).not.toEqual(
-      top.get(BONES.rightUpperArm)!.rotation,
+    expect(address.get(BONES.rightUpperLeg)!.rotation).not.toEqual(
+      top.get(BONES.rightUpperLeg)!.rotation,
     );
     expect(top.get(BONES.torso)!.rotation).not.toEqual(
       impact.get(BONES.torso)!.rotation,
