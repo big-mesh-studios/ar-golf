@@ -100,6 +100,14 @@ export interface BuggyPose {
   readonly qw: number;
 }
 
+/** A non-terminal ball contact, used for the one-shot impact sounds. */
+export interface BallImpact {
+  readonly kind: "ground" | "tree";
+  readonly position: Vec3;
+  /** Ball speed just before the contact step, in m/s. */
+  readonly speed: number;
+}
+
 interface BallFlight {
   readonly origin: Vec3;
   readonly launchedAt: number;
@@ -110,6 +118,12 @@ interface BallFlight {
   touched: boolean;
   still: number;
   leftGround: boolean;
+  /** Height above the terrain at the previous physics step. */
+  clearance: number;
+  /** Ball speed sampled before the current physics step. */
+  entrySpeed: number;
+  /** Flight time of the last ground-impact sound, for debouncing bounces. */
+  lastGroundSound: number;
 }
 
 const rotateForward = (q: {
@@ -142,11 +156,15 @@ export class GolfPhysics {
   private readonly world: RAPIER.World;
   private readonly course: BakedCourse;
   private readonly ballBody: RAPIER.RigidBody;
+  private readonly ballCollider: RAPIER.Collider;
   private readonly buggyBody: RAPIER.RigidBody;
   private readonly vehicle: RAPIER.DynamicRayCastVehicleController;
+  private readonly eventQueue: RAPIER.EventQueue;
+  private readonly treeColliders = new Set<number>();
 
   private flight: BallFlight | undefined;
   private pendingEvent: ShotEvent | undefined;
+  private pendingImpacts: BallImpact[] = [];
   private accumulator = 0;
   private steering = 0;
   private carry = 0;
@@ -156,6 +174,7 @@ export class GolfPhysics {
     this.course = level.course;
     this.world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
     this.world.timestep = FIXED_DT;
+    this.eventQueue = new RAPIER.EventQueue(true);
 
     const terrain = this.world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
     for (const mesh of level.chunkMeshes) {
@@ -186,8 +205,10 @@ export class GolfPhysics {
       const desc = RAPIER.ColliderDesc.cylinder(halfHeight, radius)
         .setTranslation(tree.x, tree.y + halfHeight, tree.z)
         .setFriction(0.8)
-        .setCollisionGroups(TERRAIN_GROUPS);
-      this.world.createCollider(desc, terrain);
+        .setCollisionGroups(TERRAIN_GROUPS)
+        .setActiveEvents(RAPIER.ActiveEvents.COLLISION_EVENTS);
+      const collider = this.world.createCollider(desc, terrain);
+      this.treeColliders.add(collider.handle);
     }
 
     // The ball is parked as a kinematic body until a shot launches it, so it
@@ -195,12 +216,13 @@ export class GolfPhysics {
     this.ballBody = this.world.createRigidBody(
       RAPIER.RigidBodyDesc.kinematicPositionBased(),
     );
-    this.world.createCollider(
+    this.ballCollider = this.world.createCollider(
       RAPIER.ColliderDesc.ball(BALL_RADIUS)
         .setMass(0.046)
         .setFriction(0.55)
         .setRestitution(0.34)
-        .setCollisionGroups(BALL_GROUPS),
+        .setCollisionGroups(BALL_GROUPS)
+        .setActiveEvents(RAPIER.ActiveEvents.COLLISION_EVENTS),
       this.ballBody,
     );
 
@@ -257,6 +279,8 @@ export class GolfPhysics {
   placeBall(position: Vec3): void {
     this.flight = undefined;
     this.pendingEvent = undefined;
+    this.pendingImpacts = [];
+    this.eventQueue.clear();
     this.ballBody.setBodyType(
       RAPIER.RigidBodyType.KinematicPositionBased,
       true,
@@ -278,6 +302,8 @@ export class GolfPhysics {
       z: origin.z,
     };
     this.pendingEvent = undefined;
+    this.pendingImpacts = [];
+    this.eventQueue.clear();
     this.carry = 0;
     this.ballBody.setBodyType(RAPIER.RigidBodyType.Dynamic, true);
     this.ballBody.setTranslation(start, true);
@@ -293,6 +319,9 @@ export class GolfPhysics {
       touched: false,
       still: 0,
       leftGround: false,
+      clearance: 1,
+      entrySpeed: Math.hypot(velocity.x, velocity.y, velocity.z),
+      lastGroundSound: -1,
     };
   }
 
@@ -301,6 +330,14 @@ export class GolfPhysics {
     const event = this.pendingEvent;
     this.pendingEvent = undefined;
     return event;
+  }
+
+  /** Non-terminal ground/tree contacts since the last call. */
+  takeBallImpacts(): BallImpact[] {
+    if (this.pendingImpacts.length === 0) return [];
+    const impacts = this.pendingImpacts;
+    this.pendingImpacts = [];
+    return impacts;
   }
 
   ballPosition(): Vec3 {
@@ -391,6 +428,9 @@ export class GolfPhysics {
     while (this.accumulator >= FIXED_DT && steps < MAX_SUBSTEPS) {
       this.accumulator -= FIXED_DT;
       steps += 1;
+      if (this.flight !== undefined) {
+        this.flight.entrySpeed = this.ballSpeed();
+      }
       this.applyBallForces(FIXED_DT);
       this.vehicle.updateVehicle(
         FIXED_DT,
@@ -398,11 +438,39 @@ export class GolfPhysics {
         BUGGY_GROUPS,
       );
       this.world.timestep = FIXED_DT;
-      this.world.step();
+      this.world.step(this.eventQueue);
+      this.drainBallCollisions();
       this.checkBall(FIXED_DT);
       if (this.pendingEvent !== undefined) break;
     }
     if (steps >= MAX_SUBSTEPS) this.accumulator = 0;
+  }
+
+  /**
+   * A tree contact is a discrete collision event. Ground contacts are detected
+   * by `checkBall`, because a rolling ball against the terrain mesh should not
+   * fire an impact three hundred times a second.
+   */
+  private drainBallCollisions(): void {
+    const flight = this.flight;
+    if (flight === undefined) return;
+    this.eventQueue.drainCollisionEvents((handle1, handle2, started) => {
+      if (!started) return;
+      const ballHandle = this.ballCollider.handle;
+      const other =
+        handle1 === ballHandle
+          ? handle2
+          : handle2 === ballHandle
+            ? handle1
+            : undefined;
+      if (other === undefined || !this.treeColliders.has(other)) return;
+      const position = this.ballBody.translation();
+      this.pendingImpacts.push({
+        kind: "tree",
+        position: { x: position.x, y: position.y, z: position.z },
+        speed: Math.max(flight.entrySpeed, this.ballSpeed()),
+      });
+    });
   }
 
   private applyDrive(input: BuggyInput): void {
@@ -503,6 +571,21 @@ export class GolfPhysics {
 
     const ground = heightAt(this.course, position.x, position.z);
     if (position.y > ground + BALL_RADIUS + 0.35) flight.leftGround = true;
+    const clearance = position.y - (ground + BALL_RADIUS);
+    if (
+      velocity.y < -0.8 &&
+      clearance <= 0.12 &&
+      flight.clearance > 0.12 &&
+      flight.elapsed - flight.lastGroundSound > 0.09
+    ) {
+      flight.lastGroundSound = flight.elapsed;
+      this.pendingImpacts.push({
+        kind: "ground",
+        position: { x: position.x, y: position.y, z: position.z },
+        speed: flight.entrySpeed,
+      });
+    }
+    flight.clearance = clearance;
 
     if (
       !flight.touched &&
@@ -583,6 +666,7 @@ export class GolfPhysics {
 
   dispose(): void {
     this.disposed = true;
+    this.eventQueue.free();
     this.world.free();
   }
 }

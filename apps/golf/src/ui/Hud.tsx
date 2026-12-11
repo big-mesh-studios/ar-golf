@@ -22,6 +22,7 @@ export interface HudProps {
   readonly onSwingCancel: () => void;
   readonly onToggleBuggy: () => void;
   readonly onDrive: (control: DriveControl, pressed: boolean) => void;
+  readonly onToggleAudio: () => void;
   readonly onConnectPhone: (url: string, transport: PhoneTransport) => void;
   readonly onLocalCamera: () => void;
   readonly onSimulated: () => void;
@@ -101,6 +102,37 @@ export function Hud(props: HudProps) {
         </div>
 
         <span class={styles.fpsPill}>{hud().fps} fps</span>
+        <button
+          type="button"
+          class={styles.fullscreenButton}
+          aria-label={hud().audioMuted ? "Unmute sound" : "Mute sound"}
+          aria-pressed={hud().audioMuted ? "true" : "false"}
+          title={hud().audioMuted ? "Sound off" : "Sound on"}
+          onClick={props.onToggleAudio}
+        >
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M11 5 6 9H3v6h3l5 4V5Z" />
+            {hud().audioMuted ? (
+              <>
+                <path d="m16 9 5 6" />
+                <path d="m21 9-5 6" />
+              </>
+            ) : (
+              <>
+                <path d="M15.5 8.5a5 5 0 0 1 0 7" />
+                <path d="M18.5 5.5a9 9 0 0 1 0 13" />
+              </>
+            )}
+          </svg>
+        </button>
         <ConsoleButton />
         <FullscreenButton />
       </header>

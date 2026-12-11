@@ -20,9 +20,11 @@
     "@random-mesh/rmsl": "catalog:",
     "@random-mesh/rmsl-bvh-csg": "0.0.1",
     "@solidjs/web": "catalog:",
+    "howler": "^2.2.4",
     "solid-js": "catalog:"
   },
   "devDependencies": {
+    "@types/howler": "^2.2.13",
     "@types/node": "catalog:",
     "typescript": "catalog:",
     "vite": "catalog:",

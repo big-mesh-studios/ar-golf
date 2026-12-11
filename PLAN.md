@@ -564,7 +564,7 @@ Solid 2.0 rules followed:
 
 - Camera easing, toast/turn transitions, colour and lighting tuning.
 - Performance pass: LOD distances, update cadence, draw calls.
-- Optional sound (not in the first slice).
+- Howler sound effects, buggy engine audio, and browser speech commentary.
 
 ---
 

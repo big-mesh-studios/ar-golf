@@ -175,6 +175,24 @@ describe("cup physics", () => {
   });
 });
 
+describe("ball impact audio events", () => {
+  it("reports a ground contact when an approach lands", () => {
+    const physics = new GolfPhysics(level(), { x: 20, y: 0, z: 20 }, 0);
+    physics.launchBall(
+      { x: 12, y: 0, z: 12 },
+      { club: "wedge", power: 0.15, aim: 0, curve: 0 },
+      0,
+    );
+    for (let frame = 0; frame < 600; frame++) {
+      physics.update(1 / 60, IDLE);
+    }
+
+    expect(
+      physics.takeBallImpacts().some((impact) => impact.kind === "ground"),
+    ).toBe(true);
+  });
+});
+
 describe("buggy physics", () => {
   it("stays on its wheels at full throttle", () => {
     const physics = new GolfPhysics(level(), { x: 10, y: 0, z: 10 }, 0);

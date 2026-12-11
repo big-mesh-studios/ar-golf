@@ -119,6 +119,59 @@
   font-weight: 700;
 }
 
+.loadingActions {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.7rem;
+  margin-top: 1.5rem;
+  padding-top: 1.4rem;
+  border-top: 1px solid rgba(168, 214, 184, 0.12);
+}
+
+.startButton {
+  width: 100%;
+  padding: 0.85rem 1.4rem;
+  border: 1px solid rgba(134, 239, 172, 0.55);
+  border-radius: 999px;
+  background: linear-gradient(180deg, #4ade80, #22c55e);
+  color: #052e16;
+  font: inherit;
+  font-size: 0.95rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  cursor: pointer;
+  box-shadow:
+    0 10px 30px rgba(34, 197, 94, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.4);
+  transition:
+    transform 120ms ease,
+    box-shadow 120ms ease;
+}
+
+.startButton:hover {
+  transform: translateY(-1px);
+  box-shadow:
+    0 14px 34px rgba(34, 197, 94, 0.36),
+    inset 0 1px 0 rgba(255, 255, 255, 0.45);
+}
+
+.startButton:focus-visible {
+  outline: 2px solid #d9fbe6;
+  outline-offset: 3px;
+}
+
+.startButton:active {
+  transform: translateY(0);
+}
+
+.startHint {
+  color: #7f9b8b;
+  font-size: 0.72rem;
+  text-align: center;
+}
+
 .loadingHint {
   margin: 1.5rem 0 0;
   padding-top: 1rem;

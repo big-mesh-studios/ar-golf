@@ -56,6 +56,7 @@ import { fallbackBuggyModel, loadBuggyModel } from "./kart-model";
 import { GolfPhysics, type BuggyInput, type BuggyPose } from "./physics-world";
 import { alignReplayProgress } from "./rig/swing-motion";
 import { createInput, type DriveControl } from "./input";
+import { GameAudio } from "./audio";
 import { showToast, updateHud } from "../ui/state";
 
 type Mode =
@@ -65,6 +66,7 @@ interface ActivePlayback {
   readonly playback: SwingPlayback;
   readonly startedAt: number;
   fired: boolean;
+  whooshed: boolean;
 }
 
 interface ActiveFlight {
@@ -109,6 +111,7 @@ export class GolfWorld {
   private readonly physics: GolfPhysics | undefined;
   private readonly buggyRoot: Group;
   private readonly marker: DestinationMarker;
+  private readonly audio: GameAudio;
 
   private mode: Mode = "aim";
   private club: ClubId = "driver";
@@ -131,6 +134,7 @@ export class GolfWorld {
   private settleAction: "advance" | "nextHole" = "advance";
   private lastCarry = 0;
   private lastHoleNumber = 0;
+  private announcedHole = 0;
   private disposed = false;
   private readonly driveHeld: Record<DriveControl, boolean> = {
     forward: false,
@@ -219,6 +223,8 @@ export class GolfWorld {
     this.physics = physics;
     this.lastHoleNumber = firstHole.number;
     this.physics?.placeBall(this.round.balls[this.round.active]!);
+    this.audio = new GameAudio();
+    updateHud({ audioMuted: this.audio.isMuted });
 
     this.buggyRoot = new Group();
     this.buggyRoot.name = "buggy";
@@ -307,6 +313,7 @@ export class GolfWorld {
       this.aimLine.visible = false;
       this.marker.setVisible(true);
       updateHud({ driving: true });
+      this.audio.commentary("buggy");
       showToast(
         "Drive to the ball: WASD / arrows, or the touch pad. B to hop out.",
         "info",
@@ -330,6 +337,19 @@ export class GolfWorld {
     this.driveHeld[control] = pressed;
   }
 
+  /** Called from the Start button so audio can resume inside a real gesture. */
+  startAudio(): void {
+    this.audio.unlock();
+  }
+
+  /** Toggles every game sound, including commentary. */
+  toggleAudio(): boolean {
+    const muted = this.audio.toggleMuted();
+    updateHud({ audioMuted: muted });
+    showToast(muted ? "Sound off." : "Sound on.", "info");
+    return muted;
+  }
+
   /** Starts a recorded swing. Returns false when the ball is not addressable. */
   playSwing(recorded: RecordedSwing, aimError = 0): boolean {
     if (!this.canSwing) return false;
@@ -342,6 +362,7 @@ export class GolfWorld {
       playback: new SwingPlayback(recorded, 2400),
       startedAt: this.clock,
       fired: false,
+      whooshed: false,
     };
     this.aimLine.visible = false;
     updateHud({
@@ -376,6 +397,10 @@ export class GolfWorld {
     }
     const pose = this.physics?.buggyPose();
     if (pose !== undefined) this.placeBuggyModel(pose);
+    this.audio.updateBuggy(
+      this.mode === "drive",
+      this.physics?.buggySpeed() ?? 0,
+    );
 
     this.updatePlayback(time);
     this.updateFlight(time);
@@ -437,8 +462,13 @@ export class GolfWorld {
       active.playback.recorded.direction,
     );
 
+    if (!active.whooshed && frame.progress >= Math.max(0, impactShare - 0.12)) {
+      active.whooshed = true;
+      this.audio.swing(active.playback.recorded.power);
+    }
     if (!active.fired && frame.impact) {
       active.fired = true;
+      this.audio.impact(this.club, active.playback.recorded.power);
       this.launchShot(active.playback.recorded, time);
     }
     if (frame.done) {
@@ -502,6 +532,16 @@ export class GolfWorld {
   }
 
   private updateFlight(time: number): void {
+    if (this.physics !== undefined) {
+      for (const impact of this.physics.takeBallImpacts()) {
+        if (impact.kind === "ground") {
+          this.audio.ground(impact.speed);
+        } else {
+          this.audio.tree(impact.speed);
+        }
+      }
+    }
+
     const live = this.liveFlight;
     if (live !== undefined && this.physics !== undefined) {
       const point = this.physics.ballPosition();
@@ -584,6 +624,8 @@ export class GolfWorld {
         y: drop.y + BALL_RADIUS,
         z: drop.z,
       });
+      this.audio.boo();
+      this.audio.commentary("water");
       showToast(
         "Water hazard — one-stroke penalty. Dropped on the rim.",
         "warn",
@@ -591,13 +633,29 @@ export class GolfWorld {
     } else if (terminal?.kind === "ob") {
       this.round.addPenalty(1);
       this.round.placeBall(shotOrigin);
+      this.audio.boo();
+      this.audio.commentary("ob");
       showToast("Out of bounds — one-stroke penalty. Replay the shot.", "warn");
     } else if (terminal?.kind === "holed") {
       this.round.holeOut();
+      this.audio.applause();
+      this.audio.commentary("holed");
       showToast("Hole out!", "good");
     } else {
       this.round.placeBall(summary.final);
-      showToast(`${Math.round(summary.total)} m.`, "info");
+      const distance = Math.round(summary.total);
+      showToast(`${distance} m.`, "info");
+      const pin = this.round.hole.pin;
+      const fromPin = Math.round(
+        distance2D(summary.final, { x: pin.x, y: pin.y, z: pin.z }),
+      );
+      if (distance >= 170) {
+        this.audio.commentary("big", { distance });
+      } else if (fromPin <= 10) {
+        this.audio.commentary("close", { distance: fromPin });
+      } else {
+        this.audio.commentary("fairway", { distance });
+      }
     }
 
     if (
@@ -605,6 +663,8 @@ export class GolfWorld {
       !this.round.scores[this.round.active]!.holed
     ) {
       this.round.pickUp();
+      this.audio.boo();
+      this.audio.commentary("pickup");
       showToast("Maximum strokes — picked up.", "warn");
     }
 
@@ -640,6 +700,10 @@ export class GolfWorld {
       this.settleAction = "nextHole";
       this.settleAt = time + 2.4;
       this.publishRound();
+      this.audio.commentary("holeOver", {
+        hole: this.round.hole.number,
+        player: this.round.currentPlayer.name,
+      });
       showToast(
         `Hole ${this.round.hole.number} complete — ${this.round.currentPlayer.name} leads the turn.`,
         "good",
@@ -650,6 +714,8 @@ export class GolfWorld {
     this.mode = "finished";
     this.publishRound();
     updateHud({ final: true });
+    this.audio.applause();
+    this.audio.commentary("roundOver");
     showToast("Round complete. Check the scorecard.", "good");
   }
 
@@ -683,6 +749,14 @@ export class GolfWorld {
 
     this.updateAimLine();
     this.publishRound();
+    if (this.round.hole.number !== this.announcedHole) {
+      this.announcedHole = this.round.hole.number;
+      this.audio.commentary("holeStart", {
+        hole: this.round.hole.number,
+        par: this.round.hole.par,
+        player: this.round.currentPlayer.name,
+      });
+    }
     this.lastFrame = time;
   }
 
@@ -761,6 +835,7 @@ export class GolfWorld {
     this.marker.dispose();
     this.golfer.dispose();
     this.courseView.dispose();
+    this.audio.dispose();
     this.viewport.dispose();
   }
 }

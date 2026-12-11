@@ -24,6 +24,8 @@ export interface ToastMessage {
 
 export interface HudState {
   readonly loading: boolean;
+  /** The course is baked and waiting for the player to start the round. */
+  readonly ready: boolean;
   readonly loadingPhase: string;
   readonly loadingDetail: string;
   /** 0…1. */
@@ -64,6 +66,8 @@ export interface HudState {
 
   /** True while the player is driving the buggy. */
   readonly driving: boolean;
+  /** True when sound effects and commentary are muted. */
+  readonly audioMuted: boolean;
   readonly scorecard: RoundSnapshot | null;
   readonly toast: ToastMessage | null;
   readonly final: boolean;
@@ -72,6 +76,7 @@ export interface HudState {
 
 const initialHud = (): HudState => ({
   loading: true,
+  ready: false,
   loadingPhase: "Rolling out the fairways",
   loadingDetail: "Preparing the level worker",
   loadingProgress: 0,
@@ -106,6 +111,7 @@ const initialHud = (): HudState => ({
   visionMessage: "Connect your phone camera, or hold Swing to charge a shot.",
 
   driving: false,
+  audioMuted: false,
   scorecard: null,
   toast: null,
   final: false,

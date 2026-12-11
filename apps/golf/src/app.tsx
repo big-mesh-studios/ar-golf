@@ -53,6 +53,7 @@ export default function App() {
   let world: GolfWorld | undefined;
   let worker: Worker | undefined;
   let tracker: VisionTracker | undefined;
+  let pendingLevel: BakedLevel | undefined;
   let disposed = false;
 
   const [bootError, setBootError] = createSignal<string | null>(null);
@@ -147,6 +148,37 @@ export default function App() {
     }
   };
 
+  const startWorld = (): void => {
+    if (disposed || pendingLevel === undefined || world !== undefined) return;
+    if (canvas === undefined) {
+      setBootError("The WebGL canvas was not mounted.");
+      return;
+    }
+    try {
+      world = createWorld(canvas, pendingLevel);
+      // Still inside the Start button's gesture, so this is the moment the
+      // browser lets us resume the audio context and prime speech.
+      world.startAudio();
+      updateHud({
+        loading: false,
+        ready: false,
+        loadingProgress: 1,
+        loadingPhase: "Ready",
+        loadingDetail: "Three holes, two players, one webcam.",
+      });
+      showToast(
+        "Hold Space or Swing to charge your shot, then release to hit.",
+        "info",
+      );
+    } catch (error) {
+      setBootError(
+        `Could not create the WebGL world: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
+  };
+
   onSettled(() => {
     tracker = new VisionTracker({
       onStats: (stats) => {
@@ -212,33 +244,6 @@ export default function App() {
       };
     }
 
-    const startWorld = (level: BakedLevel): void => {
-      if (disposed) return;
-      if (canvas === undefined) {
-        setBootError("The WebGL canvas was not mounted.");
-        return;
-      }
-      try {
-        world = createWorld(canvas, level);
-        updateHud({
-          loading: false,
-          loadingProgress: 1,
-          loadingPhase: "Ready",
-          loadingDetail: "Three holes, two players, one webcam.",
-        });
-        showToast(
-          "Hold Space or Swing to charge your shot, then release to hit.",
-          "info",
-        );
-      } catch (error) {
-        setBootError(
-          `Could not create the WebGL world: ${
-            error instanceof Error ? error.message : String(error)
-          }`,
-        );
-      }
-    };
-
     worker.onmessage = (event: MessageEvent<LevelResponse>) => {
       const message = event.data;
       if (message.type === "progress") {
@@ -254,7 +259,14 @@ export default function App() {
       if (message.type === "done") {
         worker?.terminate();
         worker = undefined;
-        startWorld(message.level);
+        pendingLevel = message.level;
+        updateHud({
+          loading: true,
+          ready: true,
+          loadingPhase: "Course baked",
+          loadingDetail: "Mirage Links is ready to play.",
+          loadingProgress: 1,
+        });
         return;
       }
       setBootError(message.message);
@@ -284,6 +296,7 @@ export default function App() {
       worker = undefined;
       tracker?.dispose();
       tracker = undefined;
+      pendingLevel = undefined;
       world?.dispose();
       world = undefined;
     };
@@ -306,6 +319,7 @@ export default function App() {
             cancelCharge();
             world?.toggleBuggy();
           }}
+          onToggleAudio={() => world?.toggleAudio()}
           onDrive={(control, pressed) =>
             world?.setDriveButton(control, pressed)
           }
@@ -318,7 +332,7 @@ export default function App() {
       </Show>
 
       <Show when={hud().loading}>
-        <LoadingScreen />
+        <LoadingScreen onStart={startWorld} />
       </Show>
 
       <Console commander={commands} />
