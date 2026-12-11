@@ -8,7 +8,9 @@ export interface InputHandlers {
   onOrbit(deltaX: number, deltaY: number): void;
   onZoom(delta: number): void;
   onAim(delta: number): void;
-  onSwing(): void;
+  onSwingStart(): void;
+  onSwingRelease(): void;
+  onSwingCancel(): void;
   onClub(club: ClubId): void;
   onToggleBuggy(): void;
   isDriving(): boolean;
@@ -81,6 +83,7 @@ export const createInput = (
       event.preventDefault();
       if (!event.repeat) {
         releaseAll();
+        handlers.onSwingCancel();
         handlers.onToggleBuggy();
       }
       return;
@@ -116,7 +119,7 @@ export const createInput = (
         break;
       case "Space":
         event.preventDefault();
-        handlers.onSwing();
+        handlers.onSwingStart();
         break;
       default: {
         const club = CLUB_KEYS[event.key];
@@ -130,10 +133,18 @@ export const createInput = (
     if (control !== undefined && held.has(control)) {
       held.delete(control);
       handlers.onDrive(control, false);
+      return;
+    }
+    if (event.code === "Space") {
+      event.preventDefault();
+      handlers.onSwingRelease();
     }
   };
 
-  const onBlur = (): void => releaseAll();
+  const onBlur = (): void => {
+    releaseAll();
+    handlers.onSwingCancel();
+  };
 
   canvas.style.cursor = "grab";
   canvas.addEventListener("pointerdown", onPointerDown);

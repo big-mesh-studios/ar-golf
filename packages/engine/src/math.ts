@@ -3,6 +3,12 @@
 export const clamp = (value: number, lo: number, hi: number): number =>
   Math.max(lo, Math.min(hi, value));
 
+const FULL_TURN = Math.PI * 2;
+
+/** Wraps an angle in radians into [0, 2π), keeping full turns continuous. */
+export const wrapAngle = (angle: number): number =>
+  ((angle % FULL_TURN) + FULL_TURN) % FULL_TURN;
+
 export const lerp = (a: number, b: number, t: number): number =>
   a + (b - a) * t;
 

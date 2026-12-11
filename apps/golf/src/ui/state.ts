@@ -46,6 +46,10 @@ export interface HudState {
   readonly swingPhase: "ready" | "backswing" | "playback";
   readonly backswing: number;
   readonly power: number;
+  /** True while the manual Swing control is held and charging power. */
+  readonly charging: boolean;
+  /** 0…1 past full power; the shot picks up directional error as it rises. */
+  readonly overcharge: number;
   /** Displayed ball speed in km/h; the simulation works in m/s. */
   readonly ballSpeed: number;
   readonly curveLabel: string;
@@ -88,6 +92,8 @@ const initialHud = (): HudState => ({
   swingPhase: "ready",
   backswing: 0,
   power: 0,
+  charging: false,
+  overcharge: 0,
   ballSpeed: 0,
   curveLabel: "Straight",
   carry: 0,
@@ -97,7 +103,7 @@ const initialHud = (): HudState => ({
   visionSource: "none",
   visionRate: 0,
   visionLatency: 0,
-  visionMessage: "Connect your phone camera, or use the auto-demo swing.",
+  visionMessage: "Connect your phone camera, or hold Swing to charge a shot.",
 
   driving: false,
   scorecard: null,

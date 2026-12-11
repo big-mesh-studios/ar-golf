@@ -15,7 +15,9 @@ export interface HudProps {
   readonly tracker?: VisionTracker;
   readonly onClub: (club: ClubId) => void;
   readonly onAim: (direction: number) => void;
-  readonly onSwing: () => void;
+  readonly onSwingStart: () => void;
+  readonly onSwingRelease: () => void;
+  readonly onSwingCancel: () => void;
   readonly onToggleBuggy: () => void;
   readonly onDrive: (control: DriveControl, pressed: boolean) => void;
   readonly onConnectPhone: (url: string, transport: PhoneTransport) => void;
@@ -159,6 +161,39 @@ export function Hud(props: HudProps) {
         <Scorecard snapshot={hud().scorecard} />
       </div>
 
+      <Show when={hud().charging}>
+        <div
+          class={[
+            styles.powerGauge,
+            { [styles.powerGaugeOver]: hud().overcharge > 0.02 },
+          ]}
+          role="progressbar"
+          aria-label="Shot power"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={Math.round(hud().power * 100)}
+        >
+          <span class={styles.powerGaugeTitle}>
+            {hud().overcharge > 0.02 ? "Overcharge" : "Power"}
+          </span>
+          <div class={styles.powerGaugeTrack}>
+            <div
+              class={styles.powerGaugeFill}
+              style={{
+                height: percent(hud().power),
+                "background-color": `hsl(${Math.round(
+                  120 * (1 - hud().power),
+                )} 85% 55%)`,
+              }}
+            />
+          </div>
+          <span class={styles.powerGaugeValue}>{percent(hud().power)}</span>
+          <span class={styles.powerGaugeHint}>
+            {hud().overcharge > 0.02 ? "Aim error!" : "Release"}
+          </span>
+        </div>
+      </Show>
+
       <footer class={styles.controls}>
         <Show
           when={!hud().driving}
@@ -228,12 +263,30 @@ export function Hud(props: HudProps) {
             ◀ Aim
           </button>
           <button
-            class={[styles.action, styles.swing]}
-            onClick={props.onSwing}
+            class={[
+              styles.action,
+              styles.swing,
+              { [styles.swingCharging]: hud().charging },
+            ]}
             disabled={hud().final || hud().driving}
+            onPointerDown={(event) => {
+              if (event.button !== 0) return;
+              event.preventDefault();
+              event.currentTarget.setPointerCapture(event.pointerId);
+              props.onSwingStart();
+            }}
+            onPointerUp={(event) => {
+              props.onSwingRelease();
+              if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+                event.currentTarget.releasePointerCapture(event.pointerId);
+              }
+            }}
+            onPointerCancel={() => props.onSwingCancel()}
+            onLostPointerCapture={() => props.onSwingCancel()}
+            onContextMenu={(event) => event.preventDefault()}
           >
-            Swing
-            <span class={styles.key}>Space</span>
+            {hud().charging ? "Release" : "Swing"}
+            <span class={styles.key}>{hud().charging ? "Power" : "Space"}</span>
           </button>
           <button
             class={styles.action}

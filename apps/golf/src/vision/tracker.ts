@@ -63,11 +63,11 @@ const messageFor = (status: VisionStatus): string => {
     case "ready":
       return "Pose tracking is live. Swing whenever you are ready.";
     case "simulated":
-      return "Simulated tracker — connect your phone camera when ready.";
+      return "Simulated tracker — hold Space or Swing to charge a shot.";
     case "error":
-      return "Pose tracking could not start. The simulated swing is ready.";
+      return "Pose tracking could not start. Hold Space or Swing to charge a shot.";
     default:
-      return "Connect your phone camera, or use the auto-demo swing.";
+      return "Connect your phone camera, or hold Swing to charge a shot.";
   }
 };
 
@@ -111,6 +111,8 @@ export class VisionTracker {
   private startedAt = 0;
   private previous: HandSample | undefined;
   private latestLandmarks: readonly PoseLandmark[] | undefined;
+  /** Exact power for the synthetic hold-to-charge swing. */
+  private manualPower: number | undefined;
   private readonly resultTimes: number[] = [];
   private readonly latencies: number[] = [];
 
@@ -125,12 +127,17 @@ export class VisionTracker {
         if (this.trail.length > MAX_TRAIL) this.trail.shift();
       },
       onSwing: (recorded) => {
+        const candidate =
+          this.manualPower === undefined
+            ? recorded
+            : { ...recorded, power: this.manualPower };
+        this.manualPower = undefined;
         if (
-          !looksLikeGolfSwing(recorded, torsoRotation(this.latestLandmarks))
+          !looksLikeGolfSwing(candidate, torsoRotation(this.latestLandmarks))
         ) {
           return;
         }
-        this.handlers.onSwing?.(recorded);
+        this.handlers.onSwing?.(candidate);
       },
     });
   }
@@ -291,7 +298,11 @@ export class VisionTracker {
     this.synthetic = true;
     this.previous = undefined;
     this.input.reset();
+    // The recorder's derived power also includes gate tempo, so pin the exact
+    // hold-to-charge value for this one synthetic shot.
+    this.manualPower = power;
     this.input.simulate(power, curve, performance.now());
+    this.manualPower = undefined;
     window.setTimeout(() => {
       this.synthetic = false;
       if (this.mode === "simulated") this.startSimulatedIdle();
@@ -613,6 +624,7 @@ export class VisionTracker {
     this.busy = false;
     this.previous = undefined;
     this.latestLandmarks = undefined;
+    this.manualPower = undefined;
     this.input.reset();
     this.resultTimes.length = 0;
     this.latencies.length = 0;

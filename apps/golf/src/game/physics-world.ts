@@ -394,8 +394,8 @@ export class GolfPhysics {
       const impulse =
         throttle > 0
           ? KART_IMPULSE * factor
-          : KART_REVERSE_IMPULSE * Math.max(0, 1 + forwardSpeed / limit);
-      if (impulse > 0.001) {
+          : -KART_REVERSE_IMPULSE * Math.max(0, 1 + forwardSpeed / limit);
+      if (Math.abs(impulse) > 0.001) {
         this.buggyBody.applyImpulse(
           { x: forward.x * impulse, y: 0, z: forward.z * impulse },
           true,

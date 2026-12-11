@@ -32,6 +32,7 @@ import {
   distance2D,
   launchVelocity,
   simulateShot,
+  wrapAngle,
   type ClubId,
   type ClubId as Club,
   type HoleSummary,
@@ -88,9 +89,6 @@ const PLAYERS = [
   { id: "p2", name: "Player 2", colour: "#fbbf24" },
 ];
 
-const clamp = (value: number, lo: number, hi: number): number =>
-  Math.max(lo, Math.min(hi, value));
-
 export class GolfWorld {
   private readonly viewport: Viewport;
   private readonly course: BakedCourse;
@@ -110,6 +108,8 @@ export class GolfWorld {
   private mode: Mode = "aim";
   private club: ClubId = "driver";
   private aim = 0;
+  /** Overcharge error applied to the next launched shot, in radians. */
+  private aimError = 0;
   /** The handedness of the last recorded swing, which sets the ball's side. */
   private lastDirection: -1 | 1 = 1;
   private clock = 0;
@@ -233,10 +233,16 @@ export class GolfWorld {
       onOrbit: (dx, dy) => this.cameraRig.orbit(dx, dy),
       onZoom: (delta) => this.cameraRig.setZoom(delta),
       onAim: (direction) => this.nudgeAim(direction),
-      onSwing: () => {
-        // The HUD's auto-demo path owns the synthetic swing; Space is handled
-        // by the app, which knows whether the pose tracker is live.
-        window.dispatchEvent(new CustomEvent("fairway:autoswing"));
+      onSwingStart: () => {
+        // The app owns the synthetic swing and its power charge, because only it
+        // knows whether the pose tracker is live.
+        window.dispatchEvent(new CustomEvent("fairway:swingstart"));
+      },
+      onSwingRelease: () => {
+        window.dispatchEvent(new CustomEvent("fairway:swingrelease"));
+      },
+      onSwingCancel: () => {
+        window.dispatchEvent(new CustomEvent("fairway:swingcancel"));
       },
       onClub: (club) => this.setClub(club),
       onToggleBuggy: () => this.toggleBuggy(),
@@ -274,7 +280,7 @@ export class GolfWorld {
 
   nudgeAim(direction: number): void {
     if (this.mode !== "aim") return;
-    this.aim = clamp(this.aim + (direction * (1.5 * Math.PI)) / 180, -1.2, 1.2);
+    this.aim = wrapAngle(this.aim + (direction * (1.5 * Math.PI)) / 180);
     this.updateAimLine();
     updateHud({ aimDegrees: Math.round((this.aim * 180) / Math.PI) });
   }
@@ -314,10 +320,11 @@ export class GolfWorld {
   }
 
   /** Starts a recorded swing. Returns false when the ball is not addressable. */
-  playSwing(recorded: RecordedSwing): boolean {
+  playSwing(recorded: RecordedSwing, aimError = 0): boolean {
     if (!this.canSwing) return false;
     this.mode = "swing";
     this.lastDirection = recorded.direction;
+    this.aimError = aimError;
     const ball = this.round.balls[this.round.active]!;
     this.golfer.place(ball, this.aim, this.lastDirection);
     this.playback = {
@@ -423,10 +430,11 @@ export class GolfWorld {
     const shot: ShotRequest = {
       club: this.club,
       power: recorded.power,
-      aim: this.aim,
+      aim: wrapAngle(this.aim + this.aimError),
       curve: recorded.curve,
       wind: this.wind,
     };
+    this.aimError = 0;
 
     this.round.beginShot();
     this.mode = "flight";
@@ -627,14 +635,15 @@ export class GolfWorld {
     this.flight = undefined;
     this.liveFlight = undefined;
     this.playback = undefined;
+    this.aimError = 0;
     this.aimLine.visible = true;
     this.marker.setVisible(false);
     this.clearDrive();
-    updateHud({ driving: false });
+    updateHud({ driving: false, charging: false, power: 0, overcharge: 0 });
 
     const ball = this.round.balls[this.round.active]!;
     const pin = this.round.hole.pin;
-    this.aim = Math.atan2(pin.x - ball.x, -(pin.z - ball.z));
+    this.aim = wrapAngle(Math.atan2(pin.x - ball.x, -(pin.z - ball.z)));
     this.ball.position.set(ball.x, ball.y, ball.z);
     this.physics?.placeBall(ball);
     this.golfer.setColour(this.round.currentPlayer.colour);

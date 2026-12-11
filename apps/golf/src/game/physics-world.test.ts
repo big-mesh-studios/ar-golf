@@ -195,4 +195,18 @@ describe("buggy physics", () => {
     expect(Math.hypot(end.x - start.x, end.z - start.z)).toBeGreaterThan(8);
     expect(physics.buggySpeed()).toBeGreaterThan(2);
   });
+
+  it("reverses when the back control is held", () => {
+    const physics = new GolfPhysics(level(), { x: 10, y: 0, z: 10 }, 0);
+    const start = physics.buggyPose();
+
+    for (let frame = 0; frame < 60 * 2; frame++) {
+      physics.update(1 / 60, { throttle: -1, steer: 0, brake: false });
+    }
+
+    const end = physics.buggyPose();
+    // Heading 0 points down +z, so reverse travels back down −z.
+    expect(end.z).toBeLessThan(start.z - 2);
+    expect(physics.buggySpeed()).toBeGreaterThan(1);
+  });
 });

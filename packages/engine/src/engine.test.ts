@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { bakeCourse, DEFAULT_COURSE, type CourseSpec } from "@ar-golf/course";
 import { clubById, CLUBS } from "./clubs";
+import { wrapAngle } from "./math";
 import {
   BALL_RADIUS,
   launchVelocity,
@@ -59,6 +60,17 @@ const flatCourse = (): CourseSpec => ({
   lodSteps: [2, 4, 8],
   treeSeed: 1,
   maxTrees: 0,
+});
+
+describe("angles", () => {
+  it("wraps aim through full turns without clamping", () => {
+    const turn = Math.PI * 2;
+    expect(wrapAngle(0)).toBe(0);
+    expect(wrapAngle(turn)).toBe(0);
+    expect(wrapAngle(turn + 0.5)).toBeCloseTo(0.5, 12);
+    expect(wrapAngle(-0.5)).toBeCloseTo(turn - 0.5, 12);
+    expect(wrapAngle(-turn - 0.5)).toBeCloseTo(turn - 0.5, 12);
+  });
 });
 
 describe("clubs", () => {

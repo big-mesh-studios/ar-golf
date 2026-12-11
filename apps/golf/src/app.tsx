@@ -2,6 +2,11 @@ import { createSignal, onSettled, Show } from "solid-js";
 import type { BakedLevel } from "@ar-golf/course";
 import type { LevelProgress } from "@ar-golf/course";
 import { createWorld, type GolfWorld } from "./game/world";
+import {
+  manualAimErrorFor,
+  manualOverchargeFor,
+  manualPowerFor,
+} from "./game/manual-power";
 import type { LevelRequest, LevelResponse } from "./game/level-protocol";
 import { VisionTracker } from "./vision/tracker";
 import { hud, showToast, updateHud } from "./ui/state";
@@ -46,9 +51,79 @@ export default function App() {
 
   const [bootError, setBootError] = createSignal<string | null>(null);
 
-  const autoSwing = (): void => {
-    if (world === undefined || !world.canSwing || tracker === undefined) return;
-    tracker.simulateSwing();
+  let charging = false;
+  let chargeStartedAt = 0;
+  let chargeFrame = 0;
+  /** Set only for the synchronous synthetic swing, so real camera swings stay straight. */
+  let pendingAimError = 0;
+
+  const cancelCharge = (): void => {
+    if (!charging) return;
+    charging = false;
+    if (chargeFrame !== 0) {
+      cancelAnimationFrame(chargeFrame);
+      chargeFrame = 0;
+    }
+    updateHud({ charging: false, power: 0, overcharge: 0 });
+  };
+
+  const startCharge = (): void => {
+    if (
+      charging ||
+      world === undefined ||
+      !world.canSwing ||
+      tracker === undefined
+    ) {
+      return;
+    }
+    charging = true;
+    chargeStartedAt = performance.now();
+    updateHud({ charging: true, power: manualPowerFor(0), overcharge: 0 });
+
+    const tick = (): void => {
+      if (!charging) {
+        chargeFrame = 0;
+        return;
+      }
+      const held = performance.now() - chargeStartedAt;
+      updateHud({
+        power: manualPowerFor(held),
+        overcharge: manualOverchargeFor(held),
+      });
+      chargeFrame = requestAnimationFrame(tick);
+    };
+    chargeFrame = requestAnimationFrame(tick);
+  };
+
+  const releaseCharge = (): void => {
+    if (!charging) return;
+    const held = performance.now() - chargeStartedAt;
+    const power = manualPowerFor(held);
+    const overcharge = manualOverchargeFor(held);
+    const aimError = manualAimErrorFor(held);
+    charging = false;
+    if (chargeFrame !== 0) {
+      cancelAnimationFrame(chargeFrame);
+      chargeFrame = 0;
+    }
+    updateHud({ charging: false, power, overcharge: 0 });
+
+    if (world === undefined || !world.canSwing || tracker === undefined) {
+      updateHud({ power: 0 });
+      return;
+    }
+
+    pendingAimError = aimError;
+    tracker.simulateSwing(power);
+    pendingAimError = 0;
+
+    if (overcharge > 0.02) {
+      const degrees = Math.round(Math.abs(aimError) * (180 / Math.PI));
+      showToast(
+        `Overcharged — ${degrees}° ${aimError < 0 ? "left" : "right"} of target.`,
+        "warn",
+      );
+    }
   };
 
   onSettled(() => {
@@ -62,7 +137,7 @@ export default function App() {
           visionLatency: stats.latencyMs,
           visionMessage:
             stats.message ??
-            "Connect your phone camera, or use the auto-demo swing.",
+            "Connect your phone camera, or hold Swing to charge a shot.",
         });
       },
       onSample: () => {
@@ -86,13 +161,18 @@ export default function App() {
       },
       onSwing: (recorded) => {
         if (disposed || world === undefined) return;
-        world.playSwing(recorded);
+        world.playSwing(recorded, pendingAimError);
+        pendingAimError = 0;
       },
     });
     tracker.useSimulated();
 
-    const onAutoSwing = (): void => autoSwing();
-    window.addEventListener("fairway:autoswing", onAutoSwing);
+    const onSwingStart = (): void => startCharge();
+    const onSwingRelease = (): void => releaseCharge();
+    const onSwingCancel = (): void => cancelCharge();
+    window.addEventListener("fairway:swingstart", onSwingStart);
+    window.addEventListener("fairway:swingrelease", onSwingRelease);
+    window.addEventListener("fairway:swingcancel", onSwingCancel);
 
     try {
       worker = new Worker(new URL("./game/level-worker.ts", import.meta.url), {
@@ -104,7 +184,11 @@ export default function App() {
           error instanceof Error ? error.message : String(error)
         }`,
       );
-      return () => window.removeEventListener("fairway:autoswing", onAutoSwing);
+      return () => {
+        window.removeEventListener("fairway:swingstart", onSwingStart);
+        window.removeEventListener("fairway:swingrelease", onSwingRelease);
+        window.removeEventListener("fairway:swingcancel", onSwingCancel);
+      };
     }
 
     const startWorld = (level: BakedLevel): void => {
@@ -121,7 +205,10 @@ export default function App() {
           loadingPhase: "Ready",
           loadingDetail: "Three holes, two players, one webcam.",
         });
-        showToast("Press Space or Swing for a slow-motion demo swing.", "info");
+        showToast(
+          "Hold Space or Swing to charge your shot, then release to hit.",
+          "info",
+        );
       } catch (error) {
         setBootError(
           `Could not create the WebGL world: ${
@@ -164,7 +251,14 @@ export default function App() {
 
     return () => {
       disposed = true;
-      window.removeEventListener("fairway:autoswing", onAutoSwing);
+      charging = false;
+      if (chargeFrame !== 0) {
+        cancelAnimationFrame(chargeFrame);
+        chargeFrame = 0;
+      }
+      window.removeEventListener("fairway:swingstart", onSwingStart);
+      window.removeEventListener("fairway:swingrelease", onSwingRelease);
+      window.removeEventListener("fairway:swingcancel", onSwingCancel);
       worker?.terminate();
       worker = undefined;
       tracker?.dispose();
@@ -184,8 +278,13 @@ export default function App() {
           tracker={tracker}
           onClub={(club) => world?.setClub(club)}
           onAim={(direction) => world?.nudgeAim(direction)}
-          onSwing={autoSwing}
-          onToggleBuggy={() => world?.toggleBuggy()}
+          onSwingStart={startCharge}
+          onSwingRelease={releaseCharge}
+          onSwingCancel={cancelCharge}
+          onToggleBuggy={() => {
+            cancelCharge();
+            world?.toggleBuggy();
+          }}
           onDrive={(control, pressed) =>
             world?.setDriveButton(control, pressed)
           }
