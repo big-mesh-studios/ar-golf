@@ -44,6 +44,10 @@ import {
 } from "@ar-golf/engine";
 import type { PoseLandmark } from "@ar-golf/vision";
 import { createViewport, type Viewport } from "../render/viewport";
+import {
+  createResolutionController,
+  type ResolutionController,
+} from "../render/resolution-controller";
 import { CameraRig } from "./camera";
 import { Golfer } from "./avatar";
 import { createCourseView, type CourseView } from "./course-view";
@@ -91,6 +95,7 @@ const PLAYERS = [
 
 export class GolfWorld {
   private readonly viewport: Viewport;
+  private readonly resolution: ResolutionController;
   private readonly course: BakedCourse;
   private readonly courseView: CourseView;
   private readonly cameraRig: CameraRig;
@@ -139,6 +144,7 @@ export class GolfWorld {
     this.course = level.course;
     this.viewport = createViewport(canvas);
     this.viewport.setBackground(0xa9cbe0);
+    this.resolution = createResolutionController(this.viewport);
 
     const scene = this.viewport.scene;
     const sun = new DirectionalLight(0xfff1d0, 1.35);
@@ -258,6 +264,11 @@ export class GolfWorld {
     return this.mode === "aim" && this.round.phase === "aim";
   }
 
+  /** The render-resolution setting, for the debug console. */
+  get resolutionControl(): ResolutionController {
+    return this.resolution;
+  }
+
   /**
    * Supplies the latest webcam pose. The avatar follows it while addressing the
    * ball; a recorded swing takes over the rig during the slow-motion replay.
@@ -345,12 +356,24 @@ export class GolfWorld {
   private frame(timeMs: number): void {
     if (this.disposed) return;
     const time = timeMs / 1000;
+    const gapMs = this.lastFrame === 0 ? 0 : (time - this.lastFrame) * 1000;
     const dt =
       this.lastFrame === 0 ? 1 / 60 : Math.min(0.05, time - this.lastFrame);
     this.lastFrame = time;
     this.clock = time;
 
-    this.physics?.update(dt, this.driveInput());
+    // Fed the real gap between animation frames, not the clamped physics step:
+    // the scaler judges whether the display deadline was met, which is exactly
+    // what that gap measures.
+    this.resolution.update(gapMs);
+
+    // The world is static while aiming: terrain is fixed, the ball is parked
+    // as a kinematic body, and the buggy only moves while driven. Stepping
+    // Rapier at 300 Hz for all of that is wasted CPU, especially on low-end
+    // machines, so only run it for the two modes that have moving bodies.
+    if (this.mode === "drive" || this.mode === "flight") {
+      this.physics?.update(dt, this.driveInput());
+    }
     const pose = this.physics?.buggyPose();
     if (pose !== undefined) this.placeBuggyModel(pose);
 
@@ -384,7 +407,7 @@ export class GolfWorld {
 
     this.cameraRig.update(dt);
     this.courseView.update(time);
-    this.courseView.updateLod(this.viewport.camera.position);
+    this.courseView.updateLod(this.viewport.camera);
 
     this.frames += 1;
     if (time - this.fpsClock >= 0.5) {

@@ -17,6 +17,7 @@ import {
   SphereGeometry,
   Vector3,
   Side,
+  type Camera,
   type Scene,
 } from "@random-mesh/rmsl/scene";
 import {
@@ -29,11 +30,12 @@ import { TerrainMaterial } from "../render/terrain-material";
 import { WaterMaterial } from "../render/water-material";
 import { createBoundary } from "./boundary";
 import { cupLiner } from "./cup";
+import { boxInFrustum, frustumPlanes, type FrustumPlane } from "./frustum";
 
 export interface CourseView {
   readonly group: Group;
   readonly water: WaterMaterial;
-  updateLod(focus: { readonly x: number; readonly z: number }): void;
+  updateLod(camera: Camera): void;
   update(time: number): void;
   dispose(): void;
 }
@@ -41,8 +43,29 @@ export interface CourseView {
 interface ChunkEntry {
   readonly centerX: number;
   readonly centerZ: number;
+  readonly min: [number, number, number];
+  readonly max: [number, number, number];
   readonly meshes: readonly Mesh[];
 }
+
+const expandBounds = (
+  data: ChunkMeshData,
+  min: [number, number, number],
+  max: [number, number, number],
+): void => {
+  const positions = data.positions;
+  for (let i = 0; i < positions.length; i += 3) {
+    const x = positions[i]!;
+    const y = positions[i + 1]!;
+    const z = positions[i + 2]!;
+    if (x < min[0]) min[0] = x;
+    if (y < min[1]) min[1] = y;
+    if (z < min[2]) min[2] = z;
+    if (x > max[0]) max[0] = x;
+    if (y > max[1]) max[1] = y;
+    if (z > max[2]) max[2] = z;
+  }
+};
 
 const Y_AXIS = new Vector3(0, 1, 0);
 
@@ -210,15 +233,33 @@ export const createCourseView = (
   const disposables: BufferGeometry[] = [];
 
   // One entry per chunk, each carrying its three LOD meshes. Every LOD was
-  // built in the worker; the view only decides which one is visible.
-  const chunkMap = new Map<string, { x: number; z: number; meshes: Mesh[] }>();
+  // built in the worker; the view only decides which one is visible. The box
+  // is the union of every LOD, so the frustum test is valid whichever LOD the
+  // distance rules pick.
+  const chunkMap = new Map<
+    string,
+    {
+      x: number;
+      z: number;
+      min: [number, number, number];
+      max: [number, number, number];
+      meshes: Mesh[];
+    }
+  >();
   for (const data of level.chunkMeshes) {
     const key = `${data.chunkX},${data.chunkZ}`;
     let entry = chunkMap.get(key);
     if (entry === undefined) {
-      entry = { x: data.chunkX, z: data.chunkZ, meshes: [] };
+      entry = {
+        x: data.chunkX,
+        z: data.chunkZ,
+        min: [Infinity, Infinity, Infinity],
+        max: [-Infinity, -Infinity, -Infinity],
+        meshes: [],
+      };
       chunkMap.set(key, entry);
     }
+    expandBounds(data, entry.min, entry.max);
     const geometry = geometryFor(data);
     disposables.push(geometry);
     const mesh = new Mesh(geometry, terrain);
@@ -231,6 +272,8 @@ export const createCourseView = (
   const chunks: ChunkEntry[] = [...chunkMap.values()].map((entry) => ({
     centerX: level.course.xMin + (entry.x + 0.5) * chunkSize,
     centerZ: level.course.zMin + (entry.z + 0.5) * chunkSize,
+    min: entry.min,
+    max: entry.max,
     meshes: entry.meshes,
   }));
 
@@ -290,18 +333,28 @@ export const createCourseView = (
     }
   }
 
-  const updateLod = (focus: {
-    readonly x: number;
-    readonly z: number;
-  }): void => {
+  const viewProjection = new Matrix4();
+  const planes: FrustumPlane[] = frustumPlanes(new Matrix4());
+
+  const updateLod = (camera: Camera): void => {
+    // The rig writes position/rotation in its update; the renderer's own
+    // updateMatrixWorld only happens later in the frame.
+    camera.updateMatrixWorld(true);
+    viewProjection.multiplyMatrices(
+      camera.projectionMatrix,
+      camera.matrixWorldInverse,
+    );
+    frustumPlanes(viewProjection, planes);
+
+    const focus = camera.position;
     for (const chunk of chunks) {
-      const distance = Math.hypot(
-        focus.x - chunk.centerX,
-        focus.z - chunk.centerZ,
-      );
-      const wanted = distance < 135 ? 0 : distance < 280 ? 1 : 2;
+      const dx = focus.x - chunk.centerX;
+      const dz = focus.z - chunk.centerZ;
+      const distance2 = dx * dx + dz * dz;
+      const wanted = distance2 < 135 * 135 ? 0 : distance2 < 280 * 280 ? 1 : 2;
+      const inView = boxInFrustum(chunk.min, chunk.max, planes);
       for (let lod = 0; lod < chunk.meshes.length; lod++) {
-        chunk.meshes[lod]!.visible = lod === wanted;
+        chunk.meshes[lod]!.visible = inView && lod === wanted;
       }
     }
   };

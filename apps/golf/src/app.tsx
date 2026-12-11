@@ -12,6 +12,12 @@ import { VisionTracker } from "./vision/tracker";
 import { hud, showToast, updateHud } from "./ui/state";
 import { Hud } from "./ui/Hud";
 import { LoadingScreen } from "./ui/LoadingScreen";
+import { Console } from "./ui/Console";
+import {
+  createGolfCommands,
+  type ResolutionControl,
+} from "./ui/console-commands";
+import { fullscreen } from "./ui/fullscreen";
 import appStyles from "./ui/app.module.css";
 
 /** Maps a worker phase onto the single 0…1 loading bar. */
@@ -50,6 +56,21 @@ export default function App() {
   let disposed = false;
 
   const [bootError, setBootError] = createSignal<string | null>(null);
+
+  // The world, and with it the resolution controller, is created after the
+  // level bakes. The console exists before that, so it reaches through this
+  // little proxy rather than taking a controller that is not there yet.
+  const resolutionControl: ResolutionControl = {
+    get scale() {
+      return world?.resolutionControl.scale ?? 1;
+    },
+    describe: () =>
+      world?.resolutionControl.describe() ?? "resolution: still loading",
+    setAuto: () => world?.resolutionControl.setAuto() ?? "still loading",
+    setFixed: (scale) =>
+      world?.resolutionControl.setFixed(scale) ?? "still loading",
+  };
+  const commands = createGolfCommands(resolutionControl, fullscreen);
 
   let charging = false;
   let chargeStartedAt = 0;
@@ -299,6 +320,8 @@ export default function App() {
       <Show when={hud().loading}>
         <LoadingScreen />
       </Show>
+
+      <Console commander={commands} />
 
       <Show when={bootError()}>
         {(error) => (

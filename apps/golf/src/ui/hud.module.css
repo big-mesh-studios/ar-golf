@@ -1,3 +1,10 @@
+/*
+ * No backdrop-filter anywhere: the frosted panels force the browser to blur
+ * the live 3D canvas behind every HUD element each frame, which is far more
+ * expensive than the scene itself on low-end GPUs. The translucent fills keep
+ * the HUD readable without it.
+ */
+
 /* ── Loading ─────────────────────────────────────────────────────────────── */
 
 .loading {
@@ -27,7 +34,6 @@
   box-shadow:
     0 30px 80px rgba(0, 0, 0, 0.45),
     inset 0 1px 0 rgba(255, 255, 255, 0.06);
-  backdrop-filter: blur(18px);
 }
 
 .loadingBadge {
@@ -145,7 +151,6 @@
   border: 1px solid rgba(255, 255, 255, 0.09);
   background: rgba(8, 21, 16, 0.66);
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.22);
-  backdrop-filter: blur(14px);
 }
 
 .holeCard {
@@ -244,6 +249,45 @@
   letter-spacing: 0.06em;
 }
 
+.fullscreenButton,
+.consoleButton {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  align-self: center;
+  width: 2.1rem;
+  height: 2.1rem;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 999px;
+  background: rgba(8, 21, 16, 0.66);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.22);
+  color: #cfe6d6;
+  cursor: pointer;
+}
+
+.fullscreenButton:hover,
+.consoleButton:hover {
+  background: rgba(14, 34, 25, 0.88);
+  color: #f1f7f1;
+}
+
+.fullscreenButton svg {
+  width: 1rem;
+  height: 1rem;
+}
+
+.consoleButton {
+  font:
+    700 0.72rem ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    Consolas,
+    monospace;
+  letter-spacing: -0.03em;
+}
+
 /* ── Scorecard ───────────────────────────────────────────────────────────── */
 
 .scorecardWrap {
@@ -260,7 +304,6 @@
   border-radius: 1rem;
   background: rgba(8, 21, 16, 0.66);
   box-shadow: 0 18px 50px rgba(0, 0, 0, 0.25);
-  backdrop-filter: blur(14px);
 }
 
 .scoreTitle {
@@ -348,7 +391,6 @@
   border-radius: 1rem;
   background: rgba(8, 21, 16, 0.68);
   box-shadow: 0 18px 50px rgba(0, 0, 0, 0.25);
-  backdrop-filter: blur(14px);
 }
 
 .monitorHead {
@@ -508,7 +550,6 @@
   border-radius: 1.1rem;
   background: rgba(8, 21, 16, 0.72);
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
-  backdrop-filter: blur(16px);
   transform: translateX(-50%);
 }
 
@@ -640,7 +681,6 @@
   background: rgba(8, 21, 16, 0.82);
   box-shadow: 0 16px 40px rgba(0, 0, 0, 0.35);
   pointer-events: none;
-  backdrop-filter: blur(14px);
 }
 
 .powerGaugeTitle {
@@ -819,7 +859,6 @@
   font-weight: 600;
   text-align: center;
   transform: translateX(-50%);
-  backdrop-filter: blur(12px);
   animation: toastIn 220ms ease-out;
 }
 
@@ -858,7 +897,6 @@
   place-items: center;
   padding: 2rem;
   background: rgba(3, 10, 8, 0.62);
-  backdrop-filter: blur(8px);
 }
 
 .finalCard {
@@ -894,7 +932,6 @@
   place-items: center;
   padding: 1.2rem;
   background: rgba(3, 10, 8, 0.62);
-  backdrop-filter: blur(8px);
 }
 
 .modal {

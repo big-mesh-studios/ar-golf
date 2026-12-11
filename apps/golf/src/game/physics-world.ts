@@ -246,6 +246,11 @@ export class GolfPhysics {
       this.vehicle.setWheelMaxSuspensionForce(index, 2000);
       this.vehicle.setWheelMaxSuspensionTravel(index, 0.6);
     });
+
+    // Physics is paused while the player is only aiming, so the buggy has to
+    // be dropped onto its suspension once here rather than hanging above the
+    // turf until the first drive.
+    this.settleBuggy();
   }
 
   /** Parks the ball at a point without simulating it. */
@@ -351,6 +356,25 @@ export class GolfPhysics {
     this.steering = 0;
     this.vehicle.setWheelSteering(0, 0);
     this.vehicle.setWheelSteering(1, 0);
+    this.settleBuggy();
+  }
+
+  /**
+   * Runs the suspension alone until the chassis is resting on its wheels.
+   * Used after spawning or respawning, because `update` is skipped entirely
+   * while the player is aiming.
+   */
+  private settleBuggy(): void {
+    for (let i = 0; i < 240; i++) {
+      this.vehicle.updateVehicle(
+        FIXED_DT,
+        RAPIER.QueryFilterFlags.EXCLUDE_DYNAMIC,
+        BUGGY_GROUPS,
+      );
+      this.world.timestep = FIXED_DT;
+      this.world.step();
+    }
+    this.accumulator = 0;
   }
 
   /**

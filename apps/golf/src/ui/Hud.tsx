@@ -6,6 +6,8 @@ import { CameraDialog } from "./CameraDialog";
 import { Scorecard } from "./Scorecard";
 import { TrackerPip } from "./TrackerPip";
 import { Toast } from "./Toast";
+import { FullscreenButton } from "./FullscreenButton";
+import { ConsoleButton } from "./ConsoleButton";
 import type { VisionTracker } from "../vision/tracker";
 import type { PhoneTransport } from "../camera/phone-camera";
 import type { DriveControl } from "../game/input";
@@ -99,6 +101,8 @@ export function Hud(props: HudProps) {
         </div>
 
         <span class={styles.fpsPill}>{hud().fps} fps</span>
+        <ConsoleButton />
+        <FullscreenButton />
       </header>
 
       <aside class={styles.monitor}>

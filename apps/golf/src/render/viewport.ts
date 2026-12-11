@@ -21,8 +21,16 @@ export interface Viewport {
   readonly scene: Scene;
   readonly camera: PerspectiveCamera;
   setBackground(colour: Color | number): void;
+  /**
+   * Sets the fraction of the display resolution the canvas draws at. The CSS
+   * size stays full-screen, so the browser scales the result up; this is the
+   * lever adaptive resolution pulls when fill rate is the limit.
+   */
+  setResolutionScale(scale: number): void;
   dispose(): void;
 }
+
+const MIN_RESOLUTION_SCALE = 0.1;
 
 export const createViewport = (
   canvas: HTMLCanvasElement,
@@ -35,6 +43,24 @@ export const createViewport = (
   const scene = new Scene();
   const camera = new PerspectiveCamera(FOV_Y, 1, 0.25, 2400);
   camera.position.set(0, 30, 30);
+  let resolutionScale = 1;
+
+  const sizeTo = (): void => {
+    const rect = canvas.getBoundingClientRect();
+    const ratio = Math.min(window.devicePixelRatio || 1, maxPixelRatio);
+    const width = Math.max(1, Math.round(rect.width * ratio * resolutionScale));
+    const height = Math.max(
+      1,
+      Math.round(rect.height * ratio * resolutionScale),
+    );
+    if (canvas.width !== width || canvas.height !== height) {
+      renderer.setSize(width, height);
+    }
+    if (rect.height > 0) {
+      camera.aspect = rect.width / rect.height;
+      camera.updateProjectionMatrix();
+    }
+  };
 
   const viewport: Viewport = {
     renderer,
@@ -43,25 +69,20 @@ export const createViewport = (
     setBackground(colour) {
       renderer.setClearColor(colour, 1);
     },
+    setResolutionScale(scale) {
+      const clamped = Math.min(
+        1,
+        Math.max(MIN_RESOLUTION_SCALE, Number.isFinite(scale) ? scale : 1),
+      );
+      if (clamped === resolutionScale) return;
+      resolutionScale = clamped;
+      sizeTo();
+    },
     dispose() {
       observer.disconnect();
       renderer.setAnimationLoop(null);
       renderer.dispose();
     },
-  };
-
-  const sizeTo = (): void => {
-    const rect = canvas.getBoundingClientRect();
-    const ratio = Math.min(window.devicePixelRatio || 1, maxPixelRatio);
-    const width = Math.max(1, Math.round(rect.width * ratio));
-    const height = Math.max(1, Math.round(rect.height * ratio));
-    if (canvas.width !== width || canvas.height !== height) {
-      renderer.setSize(width, height);
-    }
-    if (rect.height > 0) {
-      camera.aspect = rect.width / rect.height;
-      camera.updateProjectionMatrix();
-    }
   };
 
   const observer = new ResizeObserver(sizeTo);
