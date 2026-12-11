@@ -345,6 +345,12 @@ export class GolfPhysics {
     return { x: p.x, y: p.y, z: p.z };
   }
 
+  /** The ball body's current rotation, as a quaternion-like {x,y,z,w}. */
+  ballRotation(): { x: number; y: number; z: number; w: number } {
+    const q = this.ballBody.rotation();
+    return { x: q.x, y: q.y, z: q.z, w: q.w };
+  }
+
   ballSpeed(): number {
     const v = this.ballBody.linvel();
     return Math.hypot(v.x, v.y, v.z);

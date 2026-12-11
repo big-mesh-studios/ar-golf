@@ -15,10 +15,13 @@ import {
   Group,
   Mesh,
   MeshBasicMaterial,
-  MeshLambertMaterial,
+  NearestFilter,
   SphereGeometry,
+  Texture,
   Vector3,
 } from "@random-mesh/rmsl/scene";
+import { createGolfBallTexture } from "./ball-texture";
+import { applyEquirectangularUv } from "./ball-uv";
 import {
   heightAt,
   nearestDryPoint,
@@ -185,10 +188,14 @@ export class GolfWorld {
       leftToRight ? "L → R" : "R → L"
     }`;
 
-    const ballGeometry = new SphereGeometry(BALL_RADIUS, 16, 12);
+    const ballGeometry = new SphereGeometry(BALL_RADIUS, 64, 32);
+    applyEquirectangularUv(ballGeometry);
+    const ballTexture = new Texture(createGolfBallTexture());
+    ballTexture.magFilter = NearestFilter;
+    ballTexture.minFilter = NearestFilter;
     this.ball = new Mesh(
       ballGeometry,
-      new MeshLambertMaterial({ color: 0xffffff, emissive: 0x202020 }),
+      new MeshBasicMaterial({ color: 0xffffff, map: ballTexture }),
     );
     scene.add(this.ball);
 
@@ -545,7 +552,7 @@ export class GolfWorld {
     const live = this.liveFlight;
     if (live !== undefined && this.physics !== undefined) {
       const point = this.physics.ballPosition();
-      this.ball.position.set(point.x, point.y, point.z);
+      this.setBallTransform(point);
       this.cameraRig.follow(point, live.previous);
       live.previous = { x: point.x, y: point.y, z: point.z };
       if (this.physics.hasBallEvent()) {
@@ -585,7 +592,7 @@ export class GolfWorld {
     }
     const point = trace[active.index]!;
     const previous = active.previous;
-    this.ball.position.set(point.x, point.y, point.z);
+    this.setBallTransform(point);
     this.cameraRig.follow(point, previous);
     active.previous = { x: point.x, y: point.y, z: point.z };
 
@@ -669,7 +676,7 @@ export class GolfWorld {
     }
 
     const placed = this.round.balls[this.round.active]!;
-    this.ball.position.set(placed.x, placed.y, placed.z);
+    this.setBallTransform(placed);
     this.physics?.placeBall(placed);
     this.mode = "settle";
     this.settleAction = "advance";
@@ -733,7 +740,7 @@ export class GolfWorld {
     const ball = this.round.balls[this.round.active]!;
     const pin = this.round.hole.pin;
     this.aim = wrapAngle(Math.atan2(pin.x - ball.x, -(pin.z - ball.z)));
-    this.ball.position.set(ball.x, ball.y, ball.z);
+    this.setBallTransform(ball);
     this.physics?.placeBall(ball);
     this.golfer.setColour(this.round.currentPlayer.colour);
     this.golfer.place(ball, this.aim, this.lastDirection);
@@ -793,6 +800,15 @@ export class GolfWorld {
   private placeBuggyModel(pose: BuggyPose): void {
     this.buggyRoot.position.set(pose.x, pose.y, pose.z);
     this.buggyRoot.quaternion.set(pose.qx, pose.qy, pose.qz, pose.qw);
+  }
+
+  /** Moves the ball mesh to a point and follows the physics rotation. */
+  private setBallTransform(point: { x: number; y: number; z: number }): void {
+    this.ball.position.set(point.x, point.y, point.z);
+    if (this.physics !== undefined) {
+      const rotation = this.physics.ballRotation();
+      this.ball.quaternion.set(rotation.x, rotation.y, rotation.z, rotation.w);
+    }
   }
 
   private updateAimLine(): void {
