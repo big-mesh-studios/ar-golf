@@ -68,6 +68,8 @@
   overflow-y: auto;
   padding: 0.55rem 0.7rem;
   line-height: 1.55;
+  -webkit-user-select: text;
+  user-select: text;
 }
 
 .echo {
@@ -121,6 +123,8 @@
   background: transparent;
   color: #eefbf2;
   font: inherit;
+  -webkit-user-select: text;
+  user-select: text;
 }
 
 .input::placeholder {
