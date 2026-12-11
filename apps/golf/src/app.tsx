@@ -328,6 +328,7 @@ export default function App() {
           }
           onLocalCamera={() => void tracker?.enable()}
           onSimulated={() => tracker?.useSimulated()}
+          onReplay={() => window.location.reload()}
         />
       </Show>
 

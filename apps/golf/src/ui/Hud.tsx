@@ -26,6 +26,7 @@ export interface HudProps {
   readonly onConnectPhone: (url: string, transport: PhoneTransport) => void;
   readonly onLocalCamera: () => void;
   readonly onSimulated: () => void;
+  readonly onReplay: () => void;
 }
 
 const STATUS_LABEL: Record<VisionStatus, string> = {
@@ -365,9 +366,14 @@ export function Hud(props: HudProps) {
             <span class={styles.kicker}>Round complete</span>
             <h2>Mirage Links</h2>
             <Scorecard snapshot={hud().scorecard} title="Final scorecard" />
-            <p class={styles.finalHint}>
-              Reload to play another round. The course bakes from the same seed.
-            </p>
+            <button
+              type="button"
+              class={styles.replayButton}
+              onClick={props.onReplay}
+            >
+              Play again
+            </button>
+            <p class={styles.finalHint}>Same course seed, fresh scorecard.</p>
           </div>
         </div>
       </Show>
