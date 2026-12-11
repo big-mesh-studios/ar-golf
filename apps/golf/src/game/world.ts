@@ -656,13 +656,60 @@ export class GolfWorld {
       const fromPin = Math.round(
         distance2D(summary.final, { x: pin.x, y: pin.y, z: pin.z }),
       );
-      if (distance >= 170) {
-        this.audio.commentary("big", { distance });
-      } else if (fromPin <= 10) {
-        this.audio.commentary("close", { distance: fromPin });
+      const startDist = distance2D(shotOrigin, { x: pin.x, y: 0, z: pin.z });
+      const endDist = distance2D(summary.final, { x: pin.x, y: 0, z: pin.z });
+      const progress = startDist - endDist;
+      const isPutt = this.club === "putter";
+
+      let cue: "close" | "good" | "duff" | "bad" | "big" | "fairway" =
+        "fairway";
+      let cueDistance = distance;
+      if (endDist <= 2.5) {
+        cue = "close";
+        cueDistance = Math.max(1, fromPin);
+      } else if (isPutt) {
+        if (endDist <= 10) {
+          cue = "close";
+          cueDistance = Math.max(1, fromPin);
+        } else if (progress > 0) {
+          cue = "good";
+          cueDistance = fromPin;
+        } else {
+          cue = "bad";
+          cueDistance = fromPin;
+        }
+      } else if (distance < 25 && startDist > 60) {
+        cue = "duff";
+        cueDistance = distance;
+      } else if (
+        progress < -15 ||
+        (startDist > 40 && endDist > startDist + 10)
+      ) {
+        cue = "bad";
+        cueDistance = distance;
+      } else if (endDist <= 10) {
+        cue = "close";
+        cueDistance = Math.max(1, fromPin);
+      } else if (distance >= 170 && progress > 0) {
+        cue = "big";
+        cueDistance = distance;
+      } else if (progress > startDist * 0.35) {
+        cue = "good";
+        cueDistance = fromPin;
+      } else if (progress > 0) {
+        cue = "fairway";
+        cueDistance = distance;
       } else {
-        this.audio.commentary("fairway", { distance });
+        cue = "bad";
+        cueDistance = distance;
       }
+
+      if (cue === "bad" || cue === "duff") {
+        this.audio.boo();
+      } else if (cue === "big" || cue === "close" || cue === "good") {
+        this.audio.applause();
+      }
+      this.audio.commentary(cue, { distance: cueDistance });
     }
 
     if (

@@ -34,6 +34,9 @@ export type CommentaryCue =
   | "fairway"
   | "big"
   | "close"
+  | "good"
+  | "duff"
+  | "bad"
   | "holed"
   | "water"
   | "ob"
@@ -57,48 +60,68 @@ const LINES: Record<CommentaryCue, readonly string[]> = {
     "Welcome to Mirage Links.|Hole {hole}, par {par}.|[[pitch=1.04]]{player} is away.",
   ],
   fairway: [
-    "That's away safely.|[[pitch=0.95]]{distance} metres from the tee.",
-    "Down the fairway.|[[pitch=1.02 rate=1.02]]Good, steady tempo.",
-    "[[pitch=0.96]]A tidy strike.|{distance} metres.",
-    "Right down the middle.|[[pitch=1.04]]Nice line.",
-    "[[pitch=1.02]]That's a lovely strike.|It's sitting {distance} metres from the tee.",
-    "Oh, that's on a string.|{distance} metres up the fairway.",
+    "That's away.|[[pitch=0.96]]{distance} metres from the tee.",
+    "Down the middle.|[[pitch=1.0]]{distance} metres.",
+    "That's in play.|[[pitch=0.98]]{distance} metres down the fairway.",
+    "[[pitch=1.0]]Safe enough.|{distance} metres.",
+    "No trouble there.|[[pitch=0.96]]{distance} metres from the tee.",
   ],
   big: [
-    "[[pitch=1.14 rate=1.06]]Oh, that is flushed!|{distance} metres.",
-    "[[pitch=1.12]]That's a big one!|{distance} metres from the tee.",
-    "[[pitch=1.08 rate=1.04]]What a strike.|{distance} metres.",
-    "[[pitch=1.16 rate=1.06]]He's absolutely launched it!|{distance} metres!",
-    "[[pitch=1.1]]That's out of the screws!|{distance} metres.",
+    "[[pitch=1.16 rate=1.08]]Oh, that is crushed!|{distance} metres.",
+    "[[pitch=1.2 rate=1.1]]He absolutely murdered that ball!|{distance} metres!",
+    "[[pitch=1.14 rate=1.06]]Goodness gracious!|That went {distance} metres.",
+    "[[pitch=1.18]]Somebody go get that ball!|{distance} metres!",
+    "[[pitch=1.12 rate=1.06]]That is a monster!|{distance} metres from the tee.",
+  ],
+  good: [
+    "[[pitch=1.08 rate=1.02]]Nice shot.|That's better.",
+    "[[pitch=1.06]]There you go.|That's a good golf shot.",
+    "[[pitch=1.1]]Oh, that's lovely.|[[pitch=0.98]]Much better.",
+    "[[pitch=1.05]]Good. Very good.|Right where it needed to be.",
   ],
   close: [
-    "[[pitch=1.1 rate=1.03]]That's stiff!|{distance} metres from the pin.",
-    "[[pitch=1.08]]Great approach.|Just {distance} metres left.",
-    "[[pitch=1.12]]Oh, that's close.|{distance} metres away.",
-    "[[pitch=1.12]]Be the right club!|[[pitch=1.04]]It is. {distance} metres.",
-    "[[pitch=1.1]]That is a dart.|{distance} metres from the cup.",
+    "[[pitch=1.12 rate=1.04]]That's stiff!|{distance} metres from the pin.",
+    "[[pitch=1.1]]Oh, that's close.|Just {distance} metres left.",
+    "[[pitch=1.14 rate=1.05]]What a shot!|{distance} metres from the cup.",
+    "[[pitch=1.12]]He is dancing around that pin!|{distance} metres away.",
+    "[[pitch=1.1]]That's a dart.|{distance} metres.",
+  ],
+  duff: [
+    "[[pitch=0.86 rate=0.92]]Oh... he barely touched it.|That went {distance} metres.",
+    "[[pitch=0.84 rate=0.9]]That was not good.|[[pitch=0.9]]Only {distance} metres.",
+    "[[pitch=0.88]]He got a piece of it.|[[pitch=0.84 rate=0.92]]A very small piece.",
+    "[[pitch=0.82 rate=0.9]]Oh dear.|{distance} metres. That's all.",
+    "[[pitch=0.86 rate=0.92]]The ball has left the tee.|[[pitch=0.82]]Just about.",
+  ],
+  bad: [
+    "[[pitch=0.86 rate=0.94]]That is... not where the hole is.",
+    "[[pitch=0.84 rate=0.92]]Oh no.|[[pitch=0.9]]That is heading the wrong way.",
+    "[[pitch=0.88]]Somebody's closer!|[[pitch=0.82 rate=0.9]]But not to the hole.",
+    "[[pitch=0.84 rate=0.92]]What was that?|[[pitch=0.9]]The crowd is confused.",
+    "[[pitch=0.86]]He's playing his own course out there.|[[pitch=0.9]]The hole is the other way.",
+    "[[pitch=0.82 rate=0.9]]That was ambitious.|[[pitch=0.88]]And it did not pay off.",
   ],
   holed: [
-    "[[pitch=1.2 rate=1.05]]It's in the hole!|[[pitch=1.05]]What a shot!",
-    "[[pitch=1.18]]In she goes!|[[pitch=1.02]]That is a beauty.",
-    "[[pitch=1.16 rate=1.04]]Holed out!|[[pitch=0.98]]Take a bow.",
-    "[[pitch=1.22]]Get in the hole!|[[pitch=1.08]]Oh, that's magic.",
-    "[[pitch=1.18]]Never in doubt!|[[pitch=1.0]]What a putt.",
+    "[[pitch=1.24 rate=1.08]]It's in the hole!|[[pitch=1.1]]What a shot!",
+    "[[pitch=1.2 rate=1.06]]He got it!|[[pitch=1.08]]Unbelievable!",
+    "[[pitch=1.22]]In she goes!|[[pitch=1.02]]The crowd goes wild!",
+    "[[pitch=1.18 rate=1.04]]Holed out!|[[pitch=0.98]]Take a bow.",
+    "[[pitch=1.2]]Down it goes!|[[pitch=1.06]]That's why you play the game!",
   ],
   water: [
-    "[[pitch=0.88 rate=0.94]]That's wet.|[[pitch=0.92]]One-stroke penalty.",
-    "[[pitch=0.9]]Into the water, I'm afraid.|Take the drop on the rim.",
-    "[[pitch=0.86]]Oh no, that's wet.|[[pitch=0.92]]Penalty stroke.",
+    "[[pitch=0.86 rate=0.92]]And it's wet.|[[pitch=0.9]]One-stroke penalty.",
+    "[[pitch=0.84 rate=0.9]]Oh, that's in the water.|[[pitch=0.92]]That's going to cost him.",
+    "[[pitch=0.88]]Splash.|[[pitch=0.84 rate=0.92]]Not the kind of splash you want.",
   ],
   ob: [
-    "[[pitch=0.88 rate=0.94]]That's out of bounds.|[[pitch=0.92]]One-stroke penalty.",
-    "[[pitch=0.9]]Out of bounds.|Replay the shot from where it started.",
-    "[[pitch=0.86]]That's gone out of bounds.|[[pitch=0.92]]One-stroke penalty.",
+    "[[pitch=0.86 rate=0.92]]That's out of bounds.|[[pitch=0.9]]One-stroke penalty.",
+    "[[pitch=0.84 rate=0.9]]Oh, he has sent that into the great unknown.|Out of bounds.",
+    "[[pitch=0.88]]Gone.|[[pitch=0.84 rate=0.92]]Way gone. Out of bounds.",
   ],
   pickup: [
-    "[[pitch=0.9 rate=0.95]]That's the maximum.|We'll pick up and move on.",
-    "[[pitch=0.92]]Stroke limit reached.|On to the next one.",
-    "[[pitch=0.88]]We'll wave the white flag on that one.|[[pitch=0.94]]Pick it up.",
+    "[[pitch=0.88 rate=0.94]]That's enough.|[[pitch=0.92]]Pick it up and move on.",
+    "[[pitch=0.86]]Stroke limit.|[[pitch=0.9]]We've all seen enough.",
+    "[[pitch=0.84 rate=0.92]]Let's just...|[[pitch=0.9]]pick that up.",
   ],
   holeOver: [
     "Hole {hole} is complete.|[[pitch=1.03]]{player} takes the turn.",
@@ -108,7 +131,7 @@ const LINES: Record<CommentaryCue, readonly string[]> = {
   roundOver: [
     "[[pitch=1.08 rate=1.0]]That's the round.|Check the scorecard.",
     "[[pitch=1.05]]And that's a wrap.|[[pitch=0.96]]Have a look at the card.",
-    "[[pitch=1.06]]That's the round.|[[pitch=0.98]]Mirage Links is conquered. Or survived.",
+    "[[pitch=1.06]]That's the round.|[[pitch=0.98]]Mirage Links survives another day.",
     "[[pitch=1.02]]Scorecards, please.|[[pitch=0.96]]That's the round.",
   ],
   buggy: [
