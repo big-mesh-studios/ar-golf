@@ -126,11 +126,15 @@ export const bakeCourse = (
           const greenHeight =
             nearestHole.profile[nearestHole.profile.length - 1] ??
             sampler.designAt(nearestHole.pin.x, nearestHole.pin.z);
+          // Keep the green readable but calm near the cup so a good shot can
+          // settle instead of wandering off the slope.
+          const cupFlat = 1 - smoothstep(0, 4.5, greenDistance);
+          const slopeScale = lerp(0.006, 0, cupFlat);
           const target =
             greenHeight +
-            (x - nearestHole.pin.x) * 0.015 +
-            (z - nearestHole.pin.z) * 0.01;
-          height = lerp(height, target, greenMask * 0.97);
+            (x - nearestHole.pin.x) * slopeScale +
+            (z - nearestHole.pin.z) * slopeScale * 0.65;
+          height = lerp(height, target, greenMask * (0.97 + cupFlat * 0.03));
           if (greenMask > 0.55) surface = Surface.Green;
         }
 

@@ -56,11 +56,11 @@ const scale = (a: Vec3, s: number): Vec3 => ({
 
 /** How quickly a rolling ball loses speed on each surface. */
 const ROLL_DAMPING: Record<SurfaceId, number> = {
-  [Surface.Rough]: 2.3,
-  [Surface.Fairway]: 1.15,
-  [Surface.Green]: 0.52,
-  [Surface.Tee]: 0.9,
-  [Surface.Sand]: 4.8,
+  [Surface.Rough]: 2.8,
+  [Surface.Fairway]: 1.6,
+  [Surface.Green]: 1.2,
+  [Surface.Tee]: 1.3,
+  [Surface.Sand]: 5.5,
   [Surface.Water]: 9,
 };
 
@@ -148,15 +148,25 @@ export const stepBall = (
   } else {
     // Rolling: slope pulls the ball downhill, turf friction slows it.
     const normal = normalAt(course, ball.position.x, ball.position.z);
-    const slope = GRAVITY * 0.55;
+    const surface = surfaceAt(course, ball.position.x, ball.position.z);
+    // Greens are mown smooth but still grab a rolling ball; keep slope gentle.
+    const slopeFactor = surface === Surface.Green ? 0.28 : 0.55;
+    const slope = GRAVITY * slopeFactor;
     ball.velocity = {
       x: ball.velocity.x - normal.x * slope * dt,
       y: 0,
       z: ball.velocity.z - normal.z * slope * dt,
     };
-    const surface = surfaceAt(course, ball.position.x, ball.position.z);
     const damp = Math.exp(-ROLL_DAMPING[surface] * dt);
     ball.velocity = scale(ball.velocity, damp);
+    // Extra grass drag when the ball is crawling near the hole.
+    if (surface === Surface.Green) {
+      const speed = Math.hypot(ball.velocity.x, ball.velocity.z);
+      if (speed < 0.9) {
+        const settle = Math.exp(-1.4 * dt);
+        ball.velocity = scale(ball.velocity, settle);
+      }
+    }
     ball.position = add(ball.position, scale(ball.velocity, dt));
     ball.position = {
       ...ball.position,
@@ -279,7 +289,7 @@ export const stepBall = (
       return { event: { kind: "holed", position: ball.position, at: now } };
     }
 
-    if (!ball.inAir && speed < 0.27) {
+    if (!ball.inAir && speed < 0.38) {
       ball.velocity = { x: 0, y: 0, z: 0 };
       ball.resting = true;
     }

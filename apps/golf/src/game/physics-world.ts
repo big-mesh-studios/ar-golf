@@ -37,11 +37,11 @@ const MAX_FLIGHT_SECONDS = 26;
 
 /** How quickly a rolling ball loses speed on each surface (engine values). */
 const ROLL_DAMPING: Record<SurfaceId, number> = {
-  0: 2.3, // rough
-  1: 1.15, // fairway
-  2: 0.52, // green
-  3: 0.9, // tee
-  4: 4.8, // sand
+  0: 2.8, // rough
+  1: 1.6, // fairway
+  2: 1.2, // green
+  3: 1.3, // tee
+  4: 5.5, // sand
   5: 9, // water
 };
 
@@ -527,14 +527,30 @@ export class GolfPhysics {
 
     const position = this.ballBody.translation();
     const ground = heightAt(this.course, position.x, position.z);
-    if (position.y <= ground + BALL_RADIUS + 0.08) {
+    const grounded = position.y <= ground + BALL_RADIUS + 0.08;
+    if (grounded) {
       const surface = surfaceAt(this.course, position.x, position.z);
       const damping = Math.exp(-ROLL_DAMPING[surface] * dt);
       const current = this.ballBody.linvel();
-      this.ballBody.setLinvel(
-        { x: current.x * damping, y: current.y, z: current.z * damping },
-        true,
-      );
+      let vx = current.x * damping;
+      let vz = current.z * damping;
+      // Near the hole the ball should settle instead of creeping forever.
+      if (surface === 2) {
+        const horizontal = Math.hypot(vx, vz);
+        if (horizontal < 0.9) {
+          const settle = Math.exp(-1.4 * dt);
+          vx *= settle;
+          vz *= settle;
+        }
+      }
+      this.ballBody.setLinvel({ x: vx, y: current.y, z: vz }, true);
+      // Grass grabs the ball on the ground; keep spin/damping low in the air.
+      this.ballBody.setAngularDamping(2.5);
+      this.ballBody.setLinearDamping(0.35);
+    } else {
+      // In flight, keep damping low so the ball carries naturally.
+      this.ballBody.setAngularDamping(0.2);
+      this.ballBody.setLinearDamping(0.05);
     }
   }
 
@@ -636,7 +652,7 @@ export class GolfPhysics {
 
     const horizontal = Math.hypot(velocity.x, velocity.z);
     const onGround = position.y <= ground + BALL_RADIUS + 0.12;
-    if (onGround && horizontal < 0.2 && Math.abs(velocity.y) < 0.5) {
+    if (onGround && horizontal < 0.35 && Math.abs(velocity.y) < 0.5) {
       flight.still += dt;
     } else {
       flight.still = 0;
