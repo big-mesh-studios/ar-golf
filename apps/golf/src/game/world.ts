@@ -40,6 +40,7 @@ import {
   type ClubId as Club,
   type HoleSummary,
   type RecordedSwing,
+  type RoundPlayer,
   type ShotEvent,
   type ShotOutcome,
   type ShotRequest,
@@ -93,11 +94,6 @@ interface FlightSummary {
   readonly total: number;
 }
 
-const PLAYERS = [
-  { id: "p1", name: "Player 1", colour: "#7dd3fc" },
-  { id: "p2", name: "Player 2", colour: "#fbbf24" },
-];
-
 export class GolfWorld {
   private readonly viewport: Viewport;
   private readonly resolution: ResolutionController;
@@ -147,7 +143,11 @@ export class GolfWorld {
     brake: false,
   };
 
-  constructor(canvas: HTMLCanvasElement, level: BakedLevel) {
+  constructor(
+    canvas: HTMLCanvasElement,
+    level: BakedLevel,
+    players: readonly RoundPlayer[],
+  ) {
     this.course = level.course;
     this.viewport = createViewport(canvas);
     this.viewport.setBackground(0xa9cbe0);
@@ -176,7 +176,7 @@ export class GolfWorld {
         z: hole.pin.z,
       },
     }));
-    this.round = new GolfRound(PLAYERS, holes);
+    this.round = new GolfRound(players, holes);
 
     const firstHole = this.round.hole;
     // Wind is generated in m/s, then stored as an acceleration (m/s²) so the
@@ -921,4 +921,5 @@ const curveName = (curve: number): string => {
 export const createWorld = (
   canvas: HTMLCanvasElement,
   level: BakedLevel,
-): GolfWorld => new GolfWorld(canvas, level);
+  players: readonly RoundPlayer[],
+): GolfWorld => new GolfWorld(canvas, level, players);

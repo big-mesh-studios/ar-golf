@@ -1,4 +1,5 @@
 import { createSignal, onSettled, Show } from "solid-js";
+import type { RoundPlayer } from "@ar-golf/engine";
 import type { BakedLevel } from "@ar-golf/course";
 import type { LevelProgress } from "@ar-golf/course";
 import { createWorld, type GolfWorld } from "./game/world";
@@ -12,6 +13,7 @@ import { VisionTracker } from "./vision/tracker";
 import { hud, showToast, updateHud } from "./ui/state";
 import { Hud } from "./ui/Hud";
 import { LoadingScreen } from "./ui/LoadingScreen";
+import { SetupScreen } from "./ui/SetupScreen";
 import { Console } from "./ui/Console";
 import {
   createGolfCommands,
@@ -57,6 +59,8 @@ export default function App() {
   let disposed = false;
 
   const [bootError, setBootError] = createSignal<string | null>(null);
+  const [setupComplete, setSetupComplete] = createSignal(false);
+  let sessionPlayers: readonly RoundPlayer[] = [];
 
   // The world, and with it the resolution controller, is created after the
   // level bakes. The console exists before that, so it reaches through this
@@ -148,14 +152,23 @@ export default function App() {
     }
   };
 
+  const enterSetup = (players: readonly RoundPlayer[]): void => {
+    sessionPlayers = players;
+    setSetupComplete(true);
+  };
+
   const startWorld = (): void => {
     if (disposed || pendingLevel === undefined || world !== undefined) return;
     if (canvas === undefined) {
       setBootError("The WebGL canvas was not mounted.");
       return;
     }
+    if (sessionPlayers.length === 0) {
+      setBootError("No players were entered for the round.");
+      return;
+    }
     try {
-      world = createWorld(canvas, pendingLevel);
+      world = createWorld(canvas, pendingLevel, sessionPlayers);
       // Still inside the Start button's gesture, so this is the moment the
       // browser lets us resume the audio context and prime speech.
       world.startAudio();
@@ -164,7 +177,10 @@ export default function App() {
         ready: false,
         loadingProgress: 1,
         loadingPhase: "Ready",
-        loadingDetail: "Three holes, two players, one webcam.",
+        loadingDetail:
+          sessionPlayers.length === 1
+            ? "One player, three holes, one webcam."
+            : `${sessionPlayers.length} players, three holes, one webcam.`,
       });
       showToast(
         "Hold Space or Swing to charge your shot, then release to hit.",
@@ -307,7 +323,11 @@ export default function App() {
       <canvas class={appStyles.canvas} ref={(element) => (canvas = element)} />
       <div class={appStyles.shade} />
 
-      <Show when={!hud().loading}>
+      <Show when={!setupComplete()}>
+        <SetupScreen onStart={enterSetup} />
+      </Show>
+
+      <Show when={setupComplete() && !hud().loading}>
         <Hud
           tracker={tracker}
           onClub={(club) => world?.setClub(club)}
@@ -332,7 +352,7 @@ export default function App() {
         />
       </Show>
 
-      <Show when={hud().loading}>
+      <Show when={setupComplete() && hud().loading}>
         <LoadingScreen onStart={startWorld} />
       </Show>
 

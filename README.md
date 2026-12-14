@@ -25,6 +25,12 @@ MediaPipe Pose Landmarker Lite model, which is not committed to the repository:
 pnpm pose:assets
 ```
 
+On launch, a setup screen asks who is playing. Add or remove as many players as
+you like, reorder them, and start the round; each player gets their own colour on
+the scorecard and a turn in the commentary. The course bakes in the background
+while you type, so the loading bar is usually near the end by the time you are
+ready.
+
 Then open the game, press **Camera**, and choose **Connect WebRTC**, **JPEG
 fallback**, or **Use this PC's webcam**.
 

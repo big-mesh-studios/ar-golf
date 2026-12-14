@@ -9,7 +9,12 @@ import {
   restingBall,
   simulateShot,
 } from "./physics";
-import { GolfRound, formatToPar } from "./round";
+import {
+  GolfRound,
+  createRoundPlayers,
+  formatToPar,
+  sanitizeName,
+} from "./round";
 import {
   BACKSWING_X,
   GATE_X,
@@ -354,6 +359,36 @@ describe("round", () => {
     round.beginShot();
     round.beginShot();
     expect(round.shouldPickUp).toBe(true);
+  });
+
+  it("builds any number of players from the setup names", () => {
+    const field = createRoundPlayers([" Ada ", "", "Ada", "Zed"]);
+    expect(field).toHaveLength(4);
+    expect(field[0]).toMatchObject({ id: "p1", name: "Ada" });
+    expect(field[1]!.name).toBe("Player 2");
+    expect(field[2]!.name).toBe("Ada");
+    expect(new Set(field.map((player) => player.colour)).size).toBe(4);
+    expect(sanitizeName("x".repeat(80), "Fallback")).toHaveLength(40);
+    expect(sanitizeName("   ", "Fallback")).toBe("Fallback");
+    expect(createRoundPlayers([])).toEqual([
+      expect.objectContaining({ id: "p1", name: "Player 1" }),
+    ]);
+  });
+
+  it("gives every player a turn in a four-ball round", () => {
+    const four = createRoundPlayers(["Ada", "Ben", "Cal", "Dee"]);
+    const round = new GolfRound(four, holes);
+    expect(round.scores).toHaveLength(4);
+    expect(round.balls).toHaveLength(4);
+    for (let i = 0; i < 4; i++) {
+      round.beginShot();
+      // Land each shot nearer the pin so the next furthest player is away.
+      round.placeBall(vec3(0, 0, -120 + i));
+      round.advance();
+      expect(round.scores.filter((score) => score.strokes > 0)).toHaveLength(
+        i + 1,
+      );
+    }
   });
 });
 

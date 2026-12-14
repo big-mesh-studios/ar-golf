@@ -14,6 +14,38 @@ export interface RoundPlayer {
   readonly colour: string;
 }
 
+/** Distinct, legible colours for the HUD, scorecard and ball markers. */
+export const PLAYER_COLOURS = [
+  "#7dd3fc",
+  "#fbbf24",
+  "#f472b6",
+  "#a3e635",
+  "#c084fc",
+  "#fb923c",
+  "#34d399",
+  "#f87171",
+] as const;
+
+/** Trims a typed name to a scorecard-friendly length, with a fallback. */
+export function sanitizeName(name: string, fallback: string): string {
+  const trimmed = name.trim().slice(0, 40);
+  return trimmed.length === 0 ? fallback : trimmed;
+}
+
+/**
+ * Turns a list of names from the setup screen into round players. Order sets
+ * the ids and colours, so any number of players works and an empty list still
+ * yields a solo round.
+ */
+export function createRoundPlayers(names: readonly string[]): RoundPlayer[] {
+  const list = names.length === 0 ? [""] : names;
+  return list.map((name, index) => ({
+    id: `p${index + 1}`,
+    name: sanitizeName(name, `Player ${index + 1}`),
+    colour: PLAYER_COLOURS[index % PLAYER_COLOURS.length]!,
+  }));
+}
+
 export interface HoleSummary {
   readonly number: number;
   readonly par: number;
