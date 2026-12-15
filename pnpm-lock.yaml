@@ -7,8 +7,8 @@ settings:
 catalogs:
   default:
     '@random-mesh/rmsl':
-      specifier: 1.17.0
-      version: 1.17.0
+      specifier: 1.18.0
+      version: 1.18.0
     '@solidjs/web':
       specifier: 2.0.0-beta.29
       version: 2.0.0-beta.29
@@ -61,10 +61,10 @@ importers:
         version: 1.3.0
       '@random-mesh/rmsl':
         specifier: 'catalog:'
-        version: 1.17.0(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2))
+        version: 1.18.0(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2))
       '@random-mesh/rmsl-bvh-csg':
         specifier: 0.0.1
-        version: 0.0.1(@random-mesh/rmsl@1.17.0(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)))
+        version: 0.0.1(@random-mesh/rmsl@1.18.0(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)))
       '@solidjs/web':
         specifier: 'catalog:'
         version: 2.0.0-beta.29(solid-js@2.0.0-beta.29)
@@ -407,8 +407,8 @@ packages:
     peerDependencies:
       '@random-mesh/rmsl': '>=1.17.0'
 
-  '@random-mesh/rmsl@1.17.0':
-    resolution: {integrity: sha512-91PpR+44hg8aQ6oVGCze+cchN8OL2+ew6mQ8dw6VFODtKKSPnLOPbIpBEl/pbs6TeuN3BfFPXRgd+puqbNBqQw==}
+  '@random-mesh/rmsl@1.18.0':
+    resolution: {integrity: sha512-eFHZ7/jadqlV2PITQjIwRfXBA1W/S5CPSbxi0uztZOvpQVd+G5ebFX3vcFjMvOfG5M1Duh4n3scf4GIj7hmm2g==}
     peerDependencies:
       vite: '>=5.0.0'
     peerDependenciesMeta:
@@ -1252,16 +1252,16 @@ snapshots:
 
   '@oxc-project/types@0.160.0': {}
 
-  '@random-mesh/rmsl-bvh-csg@0.0.1(@random-mesh/rmsl@1.17.0(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)))':
+  '@random-mesh/rmsl-bvh-csg@0.0.1(@random-mesh/rmsl@1.18.0(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)))':
     dependencies:
-      '@random-mesh/rmsl': 1.17.0(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2))
-      '@random-mesh/rmsl-bvh': 0.0.1(@random-mesh/rmsl@1.17.0(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)))
+      '@random-mesh/rmsl': 1.18.0(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2))
+      '@random-mesh/rmsl-bvh': 0.0.1(@random-mesh/rmsl@1.18.0(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)))
 
-  '@random-mesh/rmsl-bvh@0.0.1(@random-mesh/rmsl@1.17.0(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)))':
+  '@random-mesh/rmsl-bvh@0.0.1(@random-mesh/rmsl@1.18.0(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)))':
     dependencies:
-      '@random-mesh/rmsl': 1.17.0(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2))
+      '@random-mesh/rmsl': 1.18.0(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2))
 
-  '@random-mesh/rmsl@1.17.0(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2))':
+  '@random-mesh/rmsl@1.18.0(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2))':
     dependencies:
       '@webgpu/types': 0.1.74
       esbuild: 0.28.2
